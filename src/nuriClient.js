@@ -160,6 +160,28 @@ function createNuriClient({ baseUrl, secret, timeoutMs = 10000, ca, logger = con
     getNotice(id, clientIp) { return request('GET', `/notices/${encodeURIComponent(String(id))}`, undefined, clientIp); },
     faqs(clientIp) { return request('GET', '/faqs', undefined, clientIp); },
     securityApps(clientIp) { return request('GET', '/security-apps', undefined, clientIp); },
+    /** 안티바이러스 설치 파일: 행정누리 응답을 그대로 넘겨 받는다 (큰 파일이라 메모리에 모으지 않음). 실패하면 null */
+    securityAppFile(id, clientIp) {
+      const pathAndQuery = pathPrefix + API_PREFIX + '/security-apps/' + encodeURIComponent(id) + '/file';
+      const headers = { ...signHeaders(secret, 'GET', pathAndQuery, Buffer.alloc(0)), Accept: 'application/octet-stream' };
+      if (clientIp) headers['X-EP-Client-IP'] = clientIp;
+      return new Promise((resolve) => {
+        const r = transport.request({
+          protocol: base.protocol, hostname: base.hostname, port: base.port || undefined, method: 'GET', path: pathAndQuery, headers, agent,
+          timeout: 120000,
+        }, (res) => {
+          if (res.statusCode !== 200 || !String(res.headers['content-type'] || '').startsWith('application/octet-stream')) {
+            res.resume();
+            resolve(null);
+            return;
+          }
+          resolve(res);
+        });
+        r.on('timeout', () => { r.destroy(); resolve(null); });
+        r.on('error', () => resolve(null));
+        r.end();
+      });
+    },
 
     /* ---------------- 민원인이 하는 일 (조회 때 받은 actionToken) */
     withdraw(token, reason, clientIp) { return request('POST', '/complaints/withdraw', { token, reason }, clientIp); },

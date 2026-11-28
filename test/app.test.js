@@ -245,7 +245,7 @@ test('인증서 없이 켰을 때 다른 기기의 http 는 없는 https 주소�
   assert.match(r.text, /start-all\.bat/);
 });
 
-test('휴대폰·태블릿은 PC 용 강제 보안 프로그램으로 막지 않는다', async (t) => {
+test('휴대폰·태블릿은 PC 용 강제 안티바이러스 프로그램으로 막지 않는다', async (t) => {
   const { isMobile } = require('../src/secapps');
   assert.equal(isMobile({ headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14; SM-S921N) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36' } }), true);
   assert.equal(isMobile({ headers: { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' } }), true);

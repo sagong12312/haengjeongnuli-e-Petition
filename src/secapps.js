@@ -1,6 +1,6 @@
 'use strict';
 /**
- * 민원인 PC 보안 프로그램 (행정누리 관리자가 정함).
+ * 민원인 PC 안티바이러스 프로그램 (행정누리 관리자가 정함).
  *  - 강제: 설치하지 않으면 전자민원을 쓰지 못하고 설치 안내 화면으로 간다.
  *  - 권고: 안내만 한다.
  * 웹 화면은 PC 에 무엇이 깔렸는지 직접 알 수 없다. 프로그램에 '설치 확인 주소'(이 PC 의 127.0.0.1)가 있으면
@@ -48,6 +48,10 @@ function createSecApps({ nuri, logger = console }) {
             id: String(a.id), name: String(a.name || ''), purpose: String(a.purpose || ''), guide: a.guide ? String(a.guide) : '',
             url: safeHttpUrl(a.url) ? a.url : '', required: a.required === true, version: Number(a.version) || 1,
             checkUrl: safeCheckUrl(a.checkUrl) ? a.checkUrl : '',
+            hasFile: a.hasFile === true && typeof a.fileName === 'string',
+            fileName: typeof a.fileName === 'string' ? a.fileName.slice(0, 200) : '',
+            fileSize: Number(a.fileSize) || 0,
+            sha256: typeof a.sha256 === 'string' && /^[0-9a-f]{64}$/.test(a.sha256) ? a.sha256 : '',
           })).filter((a) => /^\d{1,18}$/.test(a.id));
           cache = { at: Date.now(), items };
         } catch (e) {
@@ -93,7 +97,7 @@ function createSecApps({ nuri, logger = console }) {
   return { list, missing, acked, setAck, checkOrigins, forget() { cache.at = 0; } };
 }
 
-/** 휴대폰·태블릿 브라우저 (PC 용 보안 프로그램을 설치할 수 없는 기기) */
+/** 휴대폰·태블릿 브라우저 (PC 용 안티바이러스 프로그램을 설치할 수 없는 기기) */
 function isMobile(req) {
   const ua = String((req && req.headers && req.headers['user-agent']) || '');
   return /Android|iPhone|iPad|iPod|Mobile|SamsungBrowser/i.test(ua);
@@ -105,6 +109,10 @@ function safeNext(v) {
     ? v : '/';
 }
 
+function sizeLabel(n) {
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB';
+}
+
 function page(ctx, { items, done, csrf, next, blocked, message }) {
   const card = (a) => {
     const ok = done.has(`${a.id}.${a.version}`);
@@ -114,21 +122,23 @@ function page(ctx, { items, done, csrf, next, blocked, message }) {
   <p>${esc(a.purpose)}</p>
   ${a.guide ? `<div class="text small">${esc(a.guide)}</div>` : ''}
   <div class="actions">
-    ${a.url ? `<a class="btn" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">내려받기 (새 창)</a>` : ''}
+    ${a.url ? `<a class="btn" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">① 사이트에서 내려받기 (새 창)</a>` : ''}
+    ${a.hasFile ? `<a class="btn primary" href="/security-programs/${esc(a.id)}/file">② 파일로 바로 받기 · ${esc(a.fileName)} (${esc(sizeLabel(a.fileSize))})</a>` : ''}
     ${ok ? '' : `<form method="post" action="/security-programs" class="inline"${a.checkUrl ? ` data-check-url="${esc(a.checkUrl)}" data-check-name="${esc(a.name)}"` : ''}>
       <input type="hidden" name="_csrf" value="${esc(csrf)}"><input type="hidden" name="id" value="${esc(a.id)}">
       <input type="hidden" name="next" value="${esc(next)}">
       <button type="submit" class="btn primary">설치했습니다</button></form>`}
   </div>
+  ${a.hasFile && a.sha256 ? `<p class="hint small">받은 파일 확인용 SHA-256: <code>${esc(a.sha256)}</code></p>` : ''}
 </section>`;
   };
-  return layout(ctx, '보안 프로그램 설치', `
-<h1>보안 프로그램 설치</h1>
+  return layout(ctx, '안티바이러스 프로그램 설치', `
+<h1>안티바이러스 프로그램 설치</h1>
 ${message ? `<div class="alert alert-ok" role="status"><p>${esc(message)}</p></div>` : ''}
-${blocked ? `<div class="alert alert-error" role="alert"><p><strong>강제</strong> 보안 프로그램을 설치해야 전자민원을 쓸 수 있습니다. 설치한 뒤 <strong>설치했습니다</strong>를 누르세요.</p></div>` : ''}
+${blocked ? `<div class="alert alert-error" role="alert"><p><strong>강제</strong> 안티바이러스 프로그램을 설치해야 전자민원을 쓸 수 있습니다. 설치한 뒤 <strong>설치했습니다</strong>를 누르세요.</p></div>` : ''}
 <p class="hint"><strong>강제</strong>: 설치하지 않으면 전자민원을 쓸 수 없습니다. <strong>권고</strong>: 설치를 권하지만 쓰는 데 지장은 없습니다.
 설치가 어렵거나 휴대폰에서 설치할 수 없으면 기관(${esc(ctx.orgContact)})에 문의하시거나 창구에서 신청해 주세요.</p>
-${items.length ? items.map(card).join('') : '<p class="empty">설치할 보안 프로그램이 없습니다.</p>'}
+${items.length ? items.map(card).join('') : '<p class="empty">설치할 안티바이러스 프로그램이 없습니다.</p>'}
 ${!blocked && next !== '/' ? `<p><a class="btn primary" href="${esc(next)}">하던 일로 돌아가기</a></p>` : ''}`);
 }
 

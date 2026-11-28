@@ -380,7 +380,7 @@ test('전자민원 개선: 비슷한 공개 상담, FAQ 검색, 새 글, 처리 
   assert.match(r.text, /class="stage"/);
 });
 
-test('보안 프로그램: 강제는 설치를 확인해야 쓸 수 있고 권고는 막지 않는다', async (t) => {
+test('안티바이러스 프로그램: 강제는 설치를 확인해야 쓸 수 있고 권고는 막지 않는다', async (t) => {
   const s = await startStack();
   t.after(() => s.close());
   const agent = makeAgent(s.url);
@@ -420,4 +420,30 @@ test('보안 프로그램: 강제는 설치를 확인해야 쓸 수 있고 권�
   force.version = 2;
   s.app.secApps.forget();
   assert.equal((await agent('GET', '/complaints/new')).status, 303);
+});
+
+test('안티바이러스: 사이트에서 받기와 파일로 바로 받기 (강제 설치 전에도 받을 수 있음)', async (t) => {
+  const s = await startStack();
+  t.after(() => s.close());
+  const agent = makeAgent(s.url);
+  const bytes = Buffer.from('MZ 설치 파일 시험 내용');
+  const av = s.mock.addSecurityApp({ name: '시험 백신', required: true, url: 'https://vendor.example.com/download', fileName: '시험백신_setup.exe', fileBytes: bytes });
+  s.mock.addSecurityApp({ name: '사이트만 있는 백신', url: 'https://other.example.com' });
+  s.app.forgetSecurityApps && s.app.forgetSecurityApps();
+  const page = await agent('GET', '/security-programs');
+  assert.equal(page.status, 200);
+  assert.match(page.text, /안티바이러스 프로그램/);
+  assert.match(page.text, /① 사이트에서 내려받기/);
+  assert.match(page.text, new RegExp(`/security-programs/${av.id}/file`));
+  assert.match(page.text, /② 파일로 바로 받기/);
+  // 강제 설치 전인데도 파일은 받을 수 있다
+  const f = await fetch(s.url + `/security-programs/${av.id}/file`);
+  assert.equal(f.status, 200);
+  assert.equal(f.headers.get('content-type'), 'application/octet-stream');
+  assert.match(f.headers.get('content-disposition'), /attachment/);
+  assert.match(decodeURIComponent(f.headers.get('content-disposition')), /시험백신_setup\.exe/);
+  assert.deepEqual(Buffer.from(await f.arrayBuffer()), bytes);
+  // 파일이 없는 항목·없는 번호는 404
+  assert.equal((await fetch(s.url + '/security-programs/2/file')).status, 404);
+  assert.equal((await fetch(s.url + '/security-programs/999/file')).status, 404);
 });

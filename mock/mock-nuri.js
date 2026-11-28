@@ -365,7 +365,19 @@ function createMockNuri({
       n.views += 1;
       return ok(res, n);
     }
-    if (G && p === '/security-apps') return ok(res, { items: securityApps.filter((a) => a.use) });
+    if (G && p === '/security-apps') return ok(res, { items: securityApps.filter((a) => a.use).map((a) => {
+      const { fileBytes, ...rest } = a;
+      return { ...rest, hasFile: !!fileBytes, fileName: fileBytes ? a.fileName : null, fileSize: fileBytes ? fileBytes.length : null };
+    }) });
+    {
+      const fm = /^\/security-apps\/(\d+)\/file$/.exec(p);
+      if (G && fm) {
+        const a = securityApps.find((x) => String(x.id) === fm[1] && x.use && x.fileBytes);
+        if (!a) return fail(res, 404, 'not_found', '설치 파일이 없습니다.');
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': a.fileBytes.length });
+        return res.end(a.fileBytes);
+      }
+    }
     if (G && p === '/faqs') {
       const groups = new Map();
       for (const f of faqs) { if (!groups.has(f.category)) groups.set(f.category, []); groups.get(f.category).push({ id: f.id, question: f.question, answer: f.answer }); }

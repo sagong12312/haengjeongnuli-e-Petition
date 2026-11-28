@@ -187,7 +187,7 @@ function contactPage(ctx) {
 function sitemapPage(ctx) {
   const groups = [
     ['민원', [['/complaints/new', '민원 신청'], ['/lookup', '처리상황 조회'], ['/consultations', '공개 상담'], ['/dispositions', '행정처분 공개']]],
-    ['알림·안내', [['/notices', '공지사항'], ['/faq', '자주 묻는 질문'], ['/guide', '민원 안내'], ['/stats', '처리 통계'], ['/security-programs', '보안 프로그램']]],
+    ['알림·안내', [['/notices', '공지사항'], ['/faq', '자주 묻는 질문'], ['/guide', '민원 안내'], ['/stats', '처리 통계'], ['/security-programs', '안티바이러스 프로그램']]],
     ['도움말', [['/help', '도움말 모음'], ['/help/which', '민원 종류 찾기'], ['/help/deadline', '처리기한 계산기'], ['/help/process', '처리 절차'],
       ['/help/checklist', '신청 전 확인'], ['/help/glossary', '용어 풀이'], ['/contact', '찾아오는 길·문의'], ['/easy', '쉬운 말 안내'], ['/en', 'English']]],
     ['회원', [['/login', '로그인'], ['/signup', '회원가입'], ['/my', '내 민원'], ['/my/profile', '내 정보']]],

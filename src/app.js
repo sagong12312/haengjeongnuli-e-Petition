@@ -394,7 +394,7 @@ function createApp({ config, nuri, logger = console, captcha, limits = {}, sessi
     res.end(req.method === 'HEAD' ? undefined : c.raw);
   }
 
-  /* -------------------------------------------------------------- 보안 프로그램 */
+  /* -------------------------------------------------------------- 안티바이러스 프로그램 */
 
   async function securityPrograms(req, res, ip, url) {
     if (!limiters.read.take(ip)) return tooMany(res, limiters.read, ip);
@@ -460,19 +460,40 @@ function createApp({ config, nuri, logger = console, captcha, limits = {}, sessi
     req.session = sess;
     req.member = sess ? { memberId: sess.memberId, loginId: sess.loginId, name: sess.name } : null;
 
-    // 강제 보안 프로그램을 설치하지 않았으면 설치 안내로 보낸다 (안내·약관·정적 파일은 그대로)
-    const open = p === '/security-programs' || p === '/healthz' || p === '/offline' || p === '/robots.txt' || p === '/manifest.webmanifest'
+    // 강제 안티바이러스 프로그램을 설치하지 않았으면 설치 안내로 보낸다 (안내·약관·정적 파일은 그대로)
+    const open = p === '/security-programs' || /^\/security-programs\/\d{1,18}\/file$/.test(p) || p === '/healthz' || p === '/offline' || p === '/robots.txt' || p === '/manifest.webmanifest'
       || p === '/terms' || p === '/privacy' || STATIC[p] || p.startsWith('/captcha/');
-    // 보안 프로그램은 PC 용이다. 휴대폰·태블릿은 설치할 수 없으므로 강제 항목으로 막지 않는다
+    // 안티바이러스 프로그램은 PC 용이다. 휴대폰·태블릿은 설치할 수 없으므로 강제 항목으로 막지 않는다
     if (!open && !secapps.isMobile(req)) {
       const missing = await secApps.missing(req, ip, parseCookies);
       if (missing.length) {
         if (m === 'GET' || m === 'HEAD') return redirect(res, `/security-programs?next=${encodeURIComponent(secapps.safeNext(p + url.search))}`);
-        return send(res, 403, views.errorPage(ctx, 403, '보안 프로그램 설치가 필요합니다',
-          '강제 보안 프로그램을 설치해야 신청·조회를 할 수 있습니다. 보안 프로그램 설치 화면(/security-programs)에서 설치한 뒤 다시 해 주세요.'));
+        return send(res, 403, views.errorPage(ctx, 403, '안티바이러스 프로그램 설치가 필요합니다',
+          '강제 안티바이러스 프로그램을 설치해야 신청·조회를 할 수 있습니다. 안티바이러스 프로그램 설치 화면(/security-programs)에서 설치한 뒤 다시 해 주세요.'));
       }
     }
     if (p === '/security-programs') return securityPrograms(req, res, ip, url);
+    {
+      // 안티바이러스 설치 파일 바로 받기: 행정누리에서 받아 그대로 넘긴다 (강제 설치 전에도 받을 수 있어야 함)
+      const fm = /^\/security-programs\/(\d{1,18})\/file$/.exec(p);
+      if (fm && (m === 'GET' || m === 'HEAD')) {
+        if (!limiters.action.take(ip)) return tooMany(res, limiters.action, ip);
+        const items = await secApps.list(ip);
+        const item = items.find((a) => a.id === fm[1] && a.hasFile);
+        const up = item ? await nuri.securityAppFile(item.id, ip) : null;
+        if (!up) return send(res, 404, views.errorPage(ctx, 404, '설치 파일이 없습니다', '설치 파일을 찾지 못했습니다. 사이트에서 내려받기를 이용해 주세요.'));
+        const safeName = item.fileName.replace(/[^\w.\-가-힣 ()]/g, '_') || 'setup.exe';
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'no-store');
+        if (up.headers['content-length']) res.setHeader('Content-Length', up.headers['content-length']);
+        if (m === 'HEAD') { up.resume(); return res.end(); }
+        up.on('error', () => res.destroy());
+        return void up.pipe(res);
+      }
+    }
 
     if (m === 'GET' || m === 'HEAD') {
       if (p === '/') return home(req, res, ip);
