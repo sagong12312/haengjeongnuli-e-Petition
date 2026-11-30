@@ -58,6 +58,24 @@ function loadConfig(env = process.env) {
     }
   }
 
+  // 구글 플레이 앱(TWA): 앱 이름(패키지)과 서명 인증서 지문. 둘 다 있으면 /.well-known/assetlinks.json 으로 알려 준다
+  const androidPackage = (env.EP_ANDROID_PACKAGE || '').trim();
+  if (androidPackage && !/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(androidPackage)) {
+    errors.push('EP_ANDROID_PACKAGE 는 kr.go.example.minwon 꼴(영문·숫자·밑줄, 점으로 나눔)이어야 합니다.');
+  }
+  const androidCertSha256 = [];
+  for (const raw of (env.EP_ANDROID_CERT_SHA256 || '').split(/[,\s]+/).filter(Boolean)) {
+    const hex = raw.replace(/:/g, '').toUpperCase();
+    if (!/^[0-9A-F]{64}$/.test(hex)) {
+      errors.push('EP_ANDROID_CERT_SHA256 은 SHA-256 지문(콜론으로 나눈 32바이트, 예: 14:6D:E9:...)을 쉼표로 이어 적어야 합니다.');
+      break;
+    }
+    androidCertSha256.push(hex.match(/../g).join(':'));
+  }
+  if (androidCertSha256.length && !androidPackage) {
+    errors.push('EP_ANDROID_CERT_SHA256 을 적었으면 EP_ANDROID_PACKAGE 도 적어야 합니다.');
+  }
+
   if (errors.length) {
     const err = new Error('설정 오류:\n - ' + errors.join('\n - '));
     err.configErrors = errors;
@@ -82,6 +100,8 @@ function loadConfig(env = process.env) {
     orgHours: env.ORG_HOURS || '',
     privacyRetention:
       env.PRIVACY_RETENTION || '행정누리 민원 기록 보존기간과 같은 기간 (기관 기록관리 기준)',
+    androidPackage,
+    androidCertSha256,
   };
 }
 

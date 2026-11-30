@@ -34,6 +34,7 @@ const STATIC = {
   '/static/icon-180.png': { file: path.join(__dirname, '..', 'public', 'icon-180.png'), type: 'image/png' },
   '/static/icon-192.png': { file: path.join(__dirname, '..', 'public', 'icon-192.png'), type: 'image/png' },
   '/static/icon-512.png': { file: path.join(__dirname, '..', 'public', 'icon-512.png'), type: 'image/png' },
+  '/static/icon-maskable-512.png': { file: path.join(__dirname, '..', 'public', 'icon-maskable-512.png'), type: 'image/png' },
   '/sw.js': { file: path.join(__dirname, '..', 'public', 'sw.js'), type: 'text/javascript; charset=utf-8' },
   '/favicon.ico': { file: path.join(__dirname, '..', 'public', 'icon-192.png'), type: 'image/png' },
   '/robots.txt': {
@@ -462,7 +463,7 @@ function createApp({ config, nuri, logger = console, captcha, limits = {}, sessi
 
     // 강제 안티바이러스 프로그램을 설치하지 않았으면 설치 안내로 보낸다 (안내·약관·정적 파일은 그대로)
     const open = p === '/security-programs' || /^\/security-programs\/\d{1,18}\/file$/.test(p) || p === '/healthz' || p === '/offline' || p === '/robots.txt' || p === '/manifest.webmanifest'
-      || p === '/terms' || p === '/privacy' || STATIC[p] || p.startsWith('/captcha/');
+      || p === '/.well-known/assetlinks.json' || p === '/terms' || p === '/privacy' || STATIC[p] || p.startsWith('/captcha/');
     // 안티바이러스 프로그램은 PC 용이다. 휴대폰·태블릿은 설치할 수 없으므로 강제 항목으로 막지 않는다
     if (!open && !secapps.isMobile(req)) {
       const missing = await secApps.missing(req, ip, parseCookies);
@@ -503,14 +504,31 @@ function createApp({ config, nuri, logger = console, captcha, limits = {}, sessi
         // 휴대폰 '홈 화면에 추가' 때 쓰는 이름·아이콘 (개인정보 없음)
         res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
         return res.end(JSON.stringify({
-          name: `${ctx.orgName} 행정누리 전자민원`, short_name: '전자민원', lang: 'ko', start_url: '/', scope: '/',
-          display: 'standalone', background_color: '#f5f7fb', theme_color: '#0f1f45',
+          id: '/', name: `${ctx.orgName} 행정누리 전자민원`, short_name: '전자민원', lang: 'ko', dir: 'ltr', start_url: '/', scope: '/',
+          description: '민원 신청, 처리 상황 조회, 서식·도움말을 휴대폰에서 바로 이용합니다.',
+          display: 'standalone', background_color: '#f5f7fb', theme_color: '#0f1f45', categories: ['government', 'utilities'],
           icons: [
             { src: '/static/icon-192.png', sizes: '192x192', type: 'image/png' },
             { src: '/static/icon-512.png', sizes: '512x512', type: 'image/png' },
+            { src: '/static/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
             { src: '/static/icon.svg', sizes: 'any', type: 'image/svg+xml' },
           ],
+          shortcuts: [
+            { name: '민원 신청', url: '/complaints/new', icons: [{ src: '/static/icon-192.png', sizes: '192x192' }] },
+            { name: '처리 상황 조회', url: '/lookup', icons: [{ src: '/static/icon-192.png', sizes: '192x192' }] },
+          ],
+          prefer_related_applications: false,
         }));
+      }
+      if (p === '/.well-known/assetlinks.json') {
+        // 구글 플레이 앱(TWA)이 주소창 없이 전체 화면으로 열리려면, 이 사이트가 그 앱을 '우리 앱'이라고 밝혀야 한다
+        if (!config.androidPackage || !config.androidCertSha256.length) return notFound(res);
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        return res.end(JSON.stringify([{
+          relation: ['delegate_permission/common.handle_all_urls'],
+          target: { namespace: 'android_app', package_name: config.androidPackage, sha256_cert_fingerprints: config.androidCertSha256 },
+        }]));
       }
       if (p === '/offline') {
         // 서비스 워커가 미리 받아 두는 '연결 끊김' 안내. 누구에게나 같은 내용이어야 하므로 회원 정보를 넣지 않는다

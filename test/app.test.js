@@ -178,6 +178,14 @@ test('설정: 기본은 http 를 막고, keytool 로 만든 .p12 인증서를 �
   assert.equal(loadConfig(base).requireHttps, true);
   assert.equal(loadConfig({ ...base, REQUIRE_HTTPS: 'false' }).requireHttps, false);
   assert.throws(() => loadConfig({ ...base, TLS_PFX_FILE: '/없는/파일.p12' }), /TLS_PFX_FILE/);
+  // 구글 플레이 앱: 패키지·지문 형식
+  const fp = '14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5';
+  const okA = loadConfig({ ...base, EP_ANDROID_PACKAGE: 'kr.go.example.minwon', EP_ANDROID_CERT_SHA256: fp.toLowerCase().replace(/:/g, '') + ', ' + fp });
+  assert.equal(okA.androidPackage, 'kr.go.example.minwon');
+  assert.deepEqual(okA.androidCertSha256, [fp, fp]);
+  assert.throws(() => loadConfig({ ...base, EP_ANDROID_PACKAGE: '한글.앱' }), /EP_ANDROID_PACKAGE/);
+  assert.throws(() => loadConfig({ ...base, EP_ANDROID_PACKAGE: 'kr.go.x', EP_ANDROID_CERT_SHA256: 'AB:CD' }), /EP_ANDROID_CERT_SHA256/);
+  assert.throws(() => loadConfig({ ...base, EP_ANDROID_CERT_SHA256: fp }), /EP_ANDROID_PACKAGE/);
 });
 
 test('휴대폰 데이터 줄이기: 화면·파일 gzip, 지문 붙은 파일은 오래 저장', async (t) => {

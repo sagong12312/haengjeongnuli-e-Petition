@@ -94,3 +94,29 @@ test('주민등록번호가 들어간 민원은 접수하지 않는다', async (
   assert.match(r.text, /주민등록번호/);
 
 });
+
+test('구글 플레이 앱: 앱 정보(manifest)와 사이트 확인 파일(assetlinks.json)', async (t) => {
+  const fp = '14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5';
+  // 설정이 없으면 확인 파일도 없다
+  const off = await startStack();
+  t.after(() => off.close());
+  assert.equal((await fetch(off.url + '/.well-known/assetlinks.json')).status, 404);
+  const mf = await (await fetch(off.url + '/manifest.webmanifest')).json();
+  assert.equal(mf.id, '/');
+  assert.equal(mf.display, 'standalone');
+  assert.ok(mf.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
+  assert.ok(mf.shortcuts.some((x) => x.url === '/complaints/new'));
+  const icon = await fetch(off.url + '/static/icon-maskable-512.png');
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get('content-type'), 'image/png');
+
+  const on = await startStack({ config: { androidPackage: 'kr.go.example.minwon', androidCertSha256: [fp] } });
+  t.after(() => on.close());
+  const r = await fetch(on.url + '/.well-known/assetlinks.json');
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-type'), /application\/json/);
+  const body = await r.json();
+  assert.deepEqual(body[0].relation, ['delegate_permission/common.handle_all_urls']);
+  assert.equal(body[0].target.package_name, 'kr.go.example.minwon');
+  assert.deepEqual(body[0].target.sha256_cert_fingerprints, [fp]);
+});

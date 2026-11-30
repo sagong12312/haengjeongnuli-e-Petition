@@ -1,0 +1,72 @@
+# 전자민원 안드로이드 앱(구글 플레이용) 빌드
+#  - 저장소 '변수(Variables)': EP_HOST(전자민원 주소 이름), EP_PACKAGE(앱 패키지), EP_APP_NAME(앱 이름) — 없으면 android/gradle.properties 값
+#  - 저장소 '비밀(Secrets)': EP_KEYSTORE_BASE64, EP_KEYSTORE_PASSWORD, EP_KEY_ALIAS, EP_KEY_PASSWORD — 있으면 업로드 키로 서명한 .aab
+#  - 결과물: Actions 실행 화면 맨 아래 'Artifacts' 에서 내려받는다
+name: 안드로이드 앱 빌드
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 업로드 키 준비 (비밀이 있을 때만)
+        env:
+          EP_KEYSTORE_BASE64: ${{ secrets.EP_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$EP_KEYSTORE_BASE64" ]; then
+            echo "$EP_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            echo "EP_KEYSTORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+            echo "업로드 키로 서명합니다."
+          else
+            echo "::notice::업로드 키 비밀이 없어 서명하지 않은 .aab 를 만듭니다 (플레이에 올리려면 비밀을 넣으세요)."
+          fi
+
+      - name: 빌드 (.aab 와 시험용 .apk)
+        working-directory: android
+        env:
+          EP_KEYSTORE_PASSWORD: ${{ secrets.EP_KEYSTORE_PASSWORD }}
+          EP_KEY_ALIAS: ${{ secrets.EP_KEY_ALIAS }}
+          EP_KEY_PASSWORD: ${{ secrets.EP_KEY_PASSWORD }}
+          EP_HOST: ${{ vars.EP_HOST }}
+          EP_PACKAGE: ${{ vars.EP_PACKAGE }}
+          EP_APP_NAME: ${{ vars.EP_APP_NAME }}
+        run: |
+          args=(-PepVersionCode=${{ github.run_number }})
+          [ -n "$EP_HOST" ] && args+=("-PepHost=$EP_HOST")
+          [ -n "$EP_PACKAGE" ] && args+=("-PepPackage=$EP_PACKAGE")
+          [ -n "$EP_APP_NAME" ] && args+=("-PepAppName=$EP_APP_NAME")
+          ./gradlew --no-daemon "${args[@]}" bundleRelease assembleDebug
+
+      - name: 서명 인증서 지문 (전자민원 EP_ANDROID_CERT_SHA256 에 넣을 값)
+        if: env.EP_KEYSTORE_FILE != ''
+        env:
+          EP_KEYSTORE_PASSWORD: ${{ secrets.EP_KEYSTORE_PASSWORD }}
+          EP_KEY_ALIAS: ${{ secrets.EP_KEY_ALIAS }}
+        run: |
+          keytool -list -v -keystore "$EP_KEYSTORE_FILE" -storepass "$EP_KEYSTORE_PASSWORD" -alias "${EP_KEY_ALIAS:-upload}" | grep -i "SHA256:" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: epetition-android-${{ github.run_number }}
+          path: |
+            android/app/build/outputs/bundle/release/*.aab
+            android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
