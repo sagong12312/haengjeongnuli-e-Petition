@@ -120,3 +120,32 @@ test('구글 플레이 앱: 앱 정보(manifest)와 사이트 확인 파일(asse
   assert.equal(body[0].target.package_name, 'kr.go.example.minwon');
   assert.deepEqual(body[0].target.sha256_cert_fingerprints, [fp]);
 });
+
+test('보완요구 안내·처리기한 늦춤·단계 설명·달력·접수 정보 저장', () => {
+  const views = require('../src/views');
+  const ctx = { orgName: '시험시', orgContact: '민원실', member: null, csrf: 'x', theme: '' };
+  const d = {
+    receiptNo: '2026-000123', kindLabel: '건의민원', name: '홍길동', status: 'IN_PROGRESS', statusLabel: '처리 중',
+    receivedAt: '2026-12-01T10:00', deadlineAt: '2026-12-20T18:00', dept: '도로과', title: '보도 파손', content: '고쳐 주세요',
+    steps: [{ step: '접수', at: '2026-12-01T10:00' }, { step: '보완 요구', at: '2026-12-02T10:00' }, { step: '보완 완료', at: '2026-12-05T10:00' }],
+    deadlineMoved: true,
+    supplement: { items: '건축물대장 사본이 빠졌습니다', dueDate: '2026-12-10', method: '문서(우편·교부)', again: false },
+  };
+  const html = views.lookupResult(ctx, d, 'csrf');
+  assert.match(html, /보완이 필요합니다/);
+  assert.match(html, /건축물대장 사본이 빠졌습니다/);
+  assert.match(html, /보완 기다림/);
+  assert.match(html, /처리기간에 넣지 않아 그만큼 늦춰졌습니다/);
+  assert.match(html, /서류나 내용을 보완해 달라고 요청했습니다/);
+  assert.match(html, /data-ics="2026-12-20T18:00"/);
+  const again = views.lookupResult(ctx, { ...d, supplement: { ...d.supplement, again: true } }, 'csrf');
+  assert.match(again, /다시 보완이 필요합니다/);
+  assert.match(again, /반려될 수 있습니다/);
+  const done = views.complaintDone(ctx, { receiptNo: '2026-000123', kindLabel: '건의민원', receivedAt: '2026-12-01T10:00', deadlineAt: '2026-12-20T18:00' });
+  assert.match(done, /data-save-receipt/);
+  assert.match(done, /처리기한 달력에 넣기/);
+  // 보완요구가 없으면 안내도 없다
+  const plain = views.lookupResult(ctx, { ...d, supplement: null, deadlineMoved: false }, 'csrf');
+  assert.doesNotMatch(plain, /보완이 필요합니다/);
+  assert.doesNotMatch(plain, /늦춰졌습니다/);
+});

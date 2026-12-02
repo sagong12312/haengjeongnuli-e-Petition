@@ -631,3 +631,44 @@
   });
   label();
 })();
+
+// 26) 처리기한을 휴대폰·PC 달력에 넣기 (.ics 파일, 이 기기에서 바로 만들고 서버로 보내지 않음)
+// 27) 접수 정보 파일로 저장 (접수번호·종류·일시·처리기한만. 조회 비밀번호·개인정보는 넣지 않음)
+(function () {
+  function download(name, type, text) {
+    var blob = new Blob([text], { type: type });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function icsTime(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(s || '');
+    return m ? m[1] + m[2] + m[3] + 'T' + (m[4] || '18') + (m[5] || '00') + '00' : null;
+  }
+  document.addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest && ev.target.closest('[data-ics]');
+    if (b) {
+      var t = icsTime(b.getAttribute('data-ics'));
+      if (!t) return;
+      var title = (b.getAttribute('data-ics-title') || '민원 처리기한').replace(/[\r\n,;]/g, ' ');
+      var stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+      var ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//haengjeongnuli//e-petition//KO', 'BEGIN:VEVENT',
+        'UID:' + t + '-' + Math.random().toString(36).slice(2) + '@e-petition', 'DTSTAMP:' + stamp, 'DTSTART:' + t, 'DTEND:' + t,
+        'SUMMARY:' + title, 'DESCRIPTION:전자민원 처리상황 조회에서 결과를 확인하세요.', 'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY',
+        'DESCRIPTION:' + title, 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+      download('처리기한.ics', 'text/calendar;charset=utf-8', ics);
+      return;
+    }
+    var r = ev.target && ev.target.closest && ev.target.closest('[data-save-receipt]');
+    if (r) {
+      var lines = ['[' + (r.getAttribute('data-org') || '') + ' 전자민원 접수 정보]', '',
+        '접수번호: ' + r.getAttribute('data-no'), '민원 종류: ' + r.getAttribute('data-kind'),
+        '접수 일시: ' + (r.getAttribute('data-at') || '').replace('T', ' '), '처리기한: ' + (r.getAttribute('data-due') || '').replace('T', ' '), '',
+        '처리 상황은 전자민원 > 처리상황 조회에서 접수번호와 조회 비밀번호로 확인합니다.', '(조회 비밀번호는 이 파일에 적지 않았습니다.)'];
+      download('민원접수_' + r.getAttribute('data-no') + '.txt', 'text/plain;charset=utf-8', '\ufeff' + lines.join('\r\n'));
+    }
+  });
+})();

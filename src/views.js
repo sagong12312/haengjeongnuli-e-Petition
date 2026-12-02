@@ -337,6 +337,8 @@ function complaintDone(ctx, data) {
   ${ctx.member ? '<p>회원으로 신청하셨으므로 <a href="/my">내 민원</a>에서 언제든 다시 볼 수 있습니다.</p>' : '<p>이 화면은 다시 열 수 없습니다. 필요하면 지금 인쇄하거나 화면을 저장해 두세요.</p>'}
 </div>
 <p class="actions no-print" data-draft-done="complaint"><button type="button" class="btn" data-print>접수증 인쇄</button>
+  <button type="button" class="btn" data-save-receipt data-no="${esc(data.receiptNo)}" data-kind="${esc(data.kindLabel)}" data-at="${esc(data.receivedAt)}" data-due="${esc(data.deadlineAt)}" data-org="${esc(ctx.orgName)}">접수 정보 파일로 저장</button>
+  ${data.deadlineAt ? `<button type="button" class="btn" data-ics="${esc(data.deadlineAt)}" data-ics-title="민원 처리기한 ${esc(data.receiptNo)}">처리기한 달력에 넣기</button>` : ''}
   ${ctx.member ? '<a class="btn primary" href="/my">내 민원으로 가기</a>' : '<a class="btn" href="/lookup">처리상황 조회로 가기</a>'}</p>`, 'new');
 }
 
@@ -373,12 +375,46 @@ function statusBadge(status, label) {
 function stageBar(d) {
   const at = { RECEIVED: 1, IN_PROGRESS: 2, DONE: 3 }[d.status];
   if (!at) return '';
-  const names = ['접수', '담당 배정·처리 중', d.statusLabel === '취하' ? '취하' : '처리 완료'];
+  const names = ['접수', d.supplement ? '보완 기다림' : '담당 배정·처리 중', d.statusLabel === '취하' ? '취하' : '처리 완료'];
   return `<ol class="stage" aria-label="처리 단계">${names.map((n, i) => {
     const step = i + 1;
     const cls = step < at ? 'done' : step === at ? 'now' : '';
     return `<li class="${cls}"${step === at ? ' aria-current="step"' : ''}><span class="dot" aria-hidden="true">${step < at || at === 3 ? '✓' : step}</span>${esc(n)}${step < at ? '<span class="sr-only"> (지남)</span>' : ''}</li>`;
   }).join('')}</ol>`;
+}
+
+/** 처리 과정 단계마다 덧붙이는 쉬운 설명 */
+const STEP_HELP = {
+  '담당 배정': '담당 부서·담당자가 정해졌습니다.',
+  '처리기간 연장': '관계 기관 협조나 현장 확인 등 불가피한 사유로 처리기간이 연장되었습니다. 사유와 새 기한은 문서로 알려 드립니다.',
+  '진행상황 통지': '처리 진행 상황을 알려 드렸습니다.',
+  '보완 요구': '서류나 내용을 보완해 달라고 요청했습니다. 기한 안에 내 주세요. 보완하는 동안은 처리기간에 넣지 않습니다.',
+  '보완기간 연장': '요청하신 대로 보완 기한을 늦췄습니다.',
+  '보완요구서 반송': '보완요구서가 주소 불분명으로 돌아왔습니다. 주소·연락처를 기관에 알려 주세요.',
+  '보완 완료': '보완을 확인하고 처리를 다시 시작했습니다.',
+  '보완기간 경과': '보완 기한이 지났습니다. 다시 보완을 요구하거나 민원문서를 반려할 수 있습니다.',
+  '직권 보정': '신청서의 사소한 오류(오타 등)를 담당 공무원이 바로잡았습니다.',
+  '장애 기간 제외': '정보시스템 장애로 처리하지 못한 시간만큼 처리기한을 늦췄습니다.',
+  '민원문서 반려': '정한 기간까지 보완하지 않아 민원문서를 돌려 드렸습니다. 보완해서 다시 신청할 수 있습니다.',
+  '취하 간주 종결': '보완요구서가 두 번 반송되어 취하한 것으로 보아 종결했습니다.',
+  '처리 완료': '처리를 마쳤습니다. 아래 처리 결과를 확인하세요.',
+};
+
+/** 본인에게: 지금 기다리는 보완요구 */
+function supplementBox(d) {
+  const s = d.supplement;
+  if (!s) return '';
+  return `<section class="alert alert-warn supplement" role="alert">
+  <h2>${s.again ? '다시 보완이 필요합니다' : '보완이 필요합니다'}</h2>
+  <dl class="meta">
+    <dt>보완할 내용</dt><dd><div class="text">${esc(s.items)}</div></dd>
+    <dt>보완 기한</dt><dd>${esc(s.dueDate)}${ddayBadge(s.dueDate + 'T18:00')}</dd>
+    <dt>요청 방법</dt><dd>${esc(s.method)}</dd>
+  </dl>
+  <p>서류는 기관 민원실에 내거나 우편으로 보내 주세요. 설명으로 보완할 수 있으면 아래 <a href="#addendum-text">추가 의견</a>에 적어 보내도 됩니다.
+  기한 안에 보완하기 어려우면 기관에 기한 연장을 요청할 수 있습니다(2회까지).</p>
+  <p class="hint">보완하는 동안은 처리기간에 넣지 않습니다. ${s.again ? '이번에도 보완하지 않으면 민원문서가 반려될 수 있습니다.' : '기한 안에 보완하지 않으면 다시 요구하거나 반려될 수 있습니다.'}</p>
+</section>`;
 }
 
 /** 5-2 / 5-4 공통 상세 */
@@ -403,6 +439,7 @@ function complaintDetail(d, { showName = true } = {}) {
 </section>` : '';
 
   return `${stageBar(d)}
+${supplementBox(d)}
 <dl class="meta">
   <dt>접수번호</dt><dd>${esc(d.receiptNo)}</dd>
   <dt>민원 종류</dt><dd>${esc(d.kindLabel)}</dd>
@@ -410,7 +447,7 @@ function complaintDetail(d, { showName = true } = {}) {
   ${showName ? `<dt>신청인</dt><dd>${esc(d.name)}</dd>` : ''}
   ${d.status ? `<dt>처리 상태</dt><dd>${statusBadge(d.status, d.statusLabel)}</dd>` : ''}
   <dt>접수 일시</dt><dd>${dt(d.receivedAt)}</dd>
-  ${d.deadlineAt ? `<dt>처리기한</dt><dd>${dt(d.deadlineAt)}${d.status !== 'DONE' ? ddayBadge(d.deadlineAt) : ''}</dd>` : ''}
+  ${d.deadlineAt ? `<dt>처리기한</dt><dd>${dt(d.deadlineAt)}${d.status !== 'DONE' ? ddayBadge(d.deadlineAt) : ''}${d.deadlineMoved ? '<br><small class="hint">보완하신 기간(또는 정보시스템 장애 기간)은 처리기간에 넣지 않아 그만큼 늦춰졌습니다.</small>' : ''}${d.status !== 'DONE' ? ` <button type="button" class="btn small no-print" data-ics="${esc(d.deadlineAt)}" data-ics-title="민원 처리기한 ${esc(d.receiptNo)}">달력에 넣기</button>` : ''}</dd>` : ''}
   <dt>담당 부서</dt><dd>${esc(d.dept) || '배정 전'}</dd>
 </dl>
 <section>
@@ -420,7 +457,7 @@ function complaintDetail(d, { showName = true } = {}) {
 ${steps.length ? `
 <section>
   <h2>처리 과정</h2>
-  <ol class="steps">${steps.map((s) => `<li><span class="step">${esc(s.step)}</span> <time>${dt(s.at)}</time>${s.text ? `<div class="text small">${esc(s.text)}</div>` : ''}</li>`).join('')}</ol>
+  <ol class="steps">${steps.map((s) => `<li><span class="step">${esc(s.step)}</span> <time>${dt(s.at)}</time>${STEP_HELP[s.step] ? `<div class="hint small">${esc(STEP_HELP[s.step])}</div>` : ''}${s.text ? `<div class="text small">${esc(s.text)}</div>` : ''}</li>`).join('')}</ol>
 </section>` : ''}
 ${result}`;
 }

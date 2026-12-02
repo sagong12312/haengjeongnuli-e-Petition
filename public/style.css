@@ -349,3 +349,8 @@ html[data-theme="dark"]:not(.hc) table, html[data-theme="dark"]:not(.hc) .table-
   html.hc body, body { background: #fff !important; color: #000 !important; }
   .process li, .glossary, .sitemap section { break-inside: avoid; }
 }
+
+/* 보완요구 안내 */
+.alert.supplement h2 { margin: 0 0 8px; font-size: 1.15rem; }
+.alert.supplement .meta { margin: 0 0 8px; }
+.steps .hint.small { margin: 2px 0 0; }
