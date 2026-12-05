@@ -253,6 +253,70 @@ function createCertRoutes(h) {
     pdf(res, v.b64, `원본_${v.issueNo}.pdf`, false);
   }
 
+  /* ------------------------------------------------------------ PC → 휴대폰 인증서 옮기기 (중계만, 내용은 못 봄) */
+
+  /** 인증번호 앞 8자리 → { memberId, phonePub, expires, payload }. 3분, 한 번 */
+  const transfers = new Map();
+  const XFER_MS = 3 * 60_000;
+  function sweep() {
+    const now = Date.now();
+    for (const [k, v] of transfers) if (v.expires < now) transfers.delete(k);
+  }
+  const PUB_RE = /^[A-Za-z0-9_-]{80,100}$/;
+
+  async function xferStart(req, res, ip) {
+    if (!req.member) return json(res, 401, { ok: false, message: '다시 로그인해 주세요.' });
+    if (!limiters.action.take(ip)) return json(res, 429, { ok: false, message: '잠시 뒤에 다시 해 주세요.' });
+    const form = await readForm(req);
+    if (!verifyCsrf(req, form._csrf)) return json(res, 403, { ok: false, message: BAD_CSRF });
+    if (!PUB_RE.test(form.pub || '')) return json(res, 400, { ok: false, message: '잘못된 요청입니다.' });
+    sweep();
+    for (const [k, v] of transfers) if (v.memberId === req.member.memberId) transfers.delete(k);
+    if (transfers.size > 5000) return json(res, 503, { ok: false, message: '잠시 뒤에 다시 해 주세요.' });
+    let id;
+    do { id = String(crypto.randomInt(10_000_000, 100_000_000)); } while (transfers.has(id));
+    transfers.set(id, { memberId: req.member.memberId, phonePub: form.pub, expires: Date.now() + XFER_MS, payload: null, tries: 0 });
+    return json(res, 200, { ok: true, id, expiresInSeconds: XFER_MS / 1000 });
+  }
+
+  function mine(req, id) {
+    sweep();
+    const t = transfers.get(id);
+    return t && req.member && t.memberId === req.member.memberId ? t : null;
+  }
+
+  function xferKey(req, res, ip, id) {
+    if (!req.member) return json(res, 401, { ok: false, message: '다시 로그인해 주세요.' });
+    if (!limiters.action.take(ip)) return json(res, 429, { ok: false, message: '잠시 뒤에 다시 해 주세요.' });
+    const t = mine(req, id);
+    if (!t || t.payload) return json(res, 404, { ok: false, message: '인증번호가 맞지 않거나 시간이 지났습니다. 휴대폰에서 다시 받아 주세요.' });
+    return json(res, 200, { ok: true, pub: t.phonePub });
+  }
+
+  async function xferSend(req, res, ip, id) {
+    if (!req.member) return json(res, 401, { ok: false, message: '다시 로그인해 주세요.' });
+    if (!limiters.action.take(ip)) return json(res, 429, { ok: false, message: '잠시 뒤에 다시 해 주세요.' });
+    const form = await readForm(req);
+    if (!verifyCsrf(req, form._csrf)) return json(res, 403, { ok: false, message: BAD_CSRF });
+    const t = mine(req, id);
+    if (!t || t.payload) return json(res, 404, { ok: false, message: '인증번호가 맞지 않거나 시간이 지났습니다.' });
+    if (!PUB_RE.test(form.pub || '') || !/^[A-Za-z0-9_-]{16}$/.test(form.iv || '') || !/^[A-Za-z0-9_-]{100,60000}$/.test(form.data || '')) {
+      return json(res, 400, { ok: false, message: '잘못된 요청입니다.' });
+    }
+    t.payload = { pub: form.pub, iv: form.iv, data: form.data };
+    return json(res, 200, { ok: true });
+  }
+
+  function xferPoll(req, res, ip, id) {
+    if (!req.member) return json(res, 401, { ok: false, message: '다시 로그인해 주세요.' });
+    if (!limiters.read.take(ip)) return json(res, 429, { ok: false, message: '잠시 뒤에 다시 해 주세요.' });
+    const t = mine(req, id);
+    if (!t) return json(res, 404, { ok: false, message: '시간이 지났습니다. 인증번호를 다시 받아 주세요.' });
+    if (!t.payload) return json(res, 200, { ok: true, ready: false });
+    transfers.delete(id);
+    return json(res, 200, { ok: true, ready: true, ...t.payload });
+  }
+
   /* ------------------------------------------------------------ 길 찾기 */
 
   async function get(req, res, ip, url) {
@@ -262,6 +326,14 @@ function createCertRoutes(h) {
     let mm = /^\/my\/certs\/(\d{4}-\d{6})\/pdf$/.exec(p);
     if (mm) return (await myPdf(req, res, ip, url, mm[1]), true);
     if (p === '/verify') return (showVerify(req, res), true);
+    if (p === '/my/npki/transfer') {
+      if (needLogin(req, res, url)) return true;
+      return (send(res, 200, cv.transferPage(rc(req), { csrf: csrf(req, res) })), true);
+    }
+    mm = /^\/my\/npki\/transfer\/(\d{8})\/key$/.exec(p);
+    if (mm) return (xferKey(req, res, ip, mm[1]), true);
+    mm = /^\/my\/npki\/transfer\/(\d{8})$/.exec(p);
+    if (mm) return (xferPoll(req, res, ip, mm[1]), true);
     mm = /^\/verify\/pdf\/([A-Za-z0-9_-]{20,40})$/.exec(p);
     if (mm) return (verifyPdf(req, res, ip, mm[1]), true);
     return false;
@@ -274,6 +346,9 @@ function createCertRoutes(h) {
     if (p === '/my/npki/revoke') return (await revoke(req, res, ip, url), true);
     if (p === '/my/certs') return (await issue(req, res, ip, url), true);
     if (p === '/verify') return (await verify(req, res, ip), true);
+    if (p === '/my/npki/transfer') return (await xferStart(req, res, ip), true);
+    const xm = /^\/my\/npki\/transfer\/(\d{8})$/.exec(p);
+    if (xm) return (await xferSend(req, res, ip, xm[1]), true);
     return false;
   }
 

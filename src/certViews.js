@@ -29,17 +29,26 @@ ${fieldError(errors, name)}
 </fieldset>`;
 }
 
-/** 공동인증서 파일 고르기 + 비밀번호 (비밀번호·파일은 서버로 보내지 않는다: name 이 없음) */
+/**
+ * 인증서 선택창: 이 기기(브라우저)에 저장된 인증서 목록에서 고른다. 없으면 PC 의 NPKI 폴더에서 찾거나,
+ * 휴대폰은 PC 에서 가져온다. 비밀번호·개인키·파일은 서버로 보내지 않는다 (입력칸에 name 이 없음).
+ */
 function certPicker() {
-  return `<fieldset class="npki">
-<legend>공동인증서</legend>
-<p class="hint">PC에 있는 공동인증서 폴더에서 <strong>signCert.der</strong>와 <strong>signPri.key</strong> 두 파일을 함께 고르세요.
-  보통 <code>C:\\Users\\(사용자)\\AppData\\LocalLow\\NPKI\\(발급기관)\\USER\\(인증서 폴더)</code> 에 있습니다 (이동식 디스크는 <code>NPKI</code> 폴더).</p>
-<div class="field"><label for="npki-files">인증서 파일 2개</label>
-  <input id="npki-files" type="file" multiple accept=".der,.key" data-npki-files></div>
-<div class="field"><label for="npki-dir">또는 인증서 폴더째 고르기</label>
-  <input id="npki-dir" type="file" webkitdirectory data-npki-files></div>
-<div class="cert-card" data-npki-info hidden></div>
+  return `<fieldset class="npki" data-npki-picker>
+<legend>공동인증서 선택</legend>
+<div class="npki-list" data-npki-list role="radiogroup" aria-label="인증서 목록"></div>
+<p class="hint" data-npki-empty>이 기기에 저장된 인증서가 없습니다. 아래에서 인증서를 찾거나 가져오세요.</p>
+<div class="npki-tools">
+  <button type="button" class="btn small" data-npki-find>PC에서 인증서 찾기</button>
+  <button type="button" class="btn small" data-npki-pick-files>파일로 고르기</button>
+  <a class="btn small" href="/my/npki/transfer">휴대폰: PC에서 가져오기</a>
+</div>
+<input type="file" webkitdirectory hidden data-npki-dir>
+<input type="file" multiple accept=".der,.key" hidden data-npki-files>
+<details class="hint"><summary>인증서는 어디에 있나요?</summary>
+  <p>'PC에서 인증서 찾기'를 누르고 <code>C:\\Users\\(사용자)\\AppData\\LocalLow\\NPKI</code> 폴더를 고르면 그 안의 인증서를 모두 찾아 목록에 보여 줍니다.
+  이동식 디스크는 디스크의 <code>NPKI</code> 폴더를 고르세요. 브라우저가 '파일 올리기' 확인을 물어도 파일은 서버로 가지 않고 이 화면에서만 읽습니다.</p></details>
+<label class="check"><input type="checkbox" data-npki-save> <span>이 브라우저에 인증서 저장 (다음부터 목록에서 바로 선택, <strong>개인 기기에서만</strong>)</span></label>
 <div class="field"><label for="npki-pw">인증서 비밀번호</label>
   <input id="npki-pw" type="password" maxlength="64" autocomplete="off" data-npki-pw></div>
 <p class="hint">인증서 비밀번호와 개인키는 이 브라우저 안에서만 쓰고 어디로도 보내지 않습니다. 서버로는 인증서(공개 정보)와 전자서명 값만 갑니다.</p>
@@ -169,4 +178,30 @@ ${errorSummary(errors, message)}
 ${out}`, 'verify');
 }
 
-module.exports = { npkiPage, certsPage, verifyPage, consentBox };
+function transferPage(ctx, { csrf }) {
+  return layout(ctx, 'PC에서 인증서 가져오기', `
+<h1>PC ↔ 휴대폰 인증서 옮기기</h1>
+<p>PC에 있는 공동인증서를 이 사이트의 휴대폰 브라우저로 옮깁니다. 두 기기 모두 <strong>같은 아이디로 로그인</strong>해 주세요.
+  인증서는 두 기기 사이에서만 풀 수 있게 암호화해 보내며(서버는 내용을 볼 수 없음), 개인키는 인증서 비밀번호로 잠긴 그대로 옮겨집니다.</p>
+<input type="hidden" id="xfer-csrf" value="${esc(csrf)}">
+<section class="card" data-xfer-receive>
+<h2>1. 휴대폰에서: 인증번호 받기</h2>
+<p>휴대폰에서 아래 단추를 누르면 12자리 인증번호가 나옵니다 (3분 동안).</p>
+<div class="actions"><button type="button" class="btn primary" data-xfer-start>인증번호 받기</button></div>
+<p class="xfer-code" data-xfer-code aria-live="polite" hidden></p>
+<p class="hint" data-xfer-status aria-live="polite"></p>
+</section>
+<section class="card" data-xfer-send>
+<h2>2. PC에서: 인증서 보내기</h2>
+<p>PC에서 이 화면을 열고 보낼 인증서를 고른 뒤, 휴대폰에 나온 인증번호를 넣으세요. 비밀번호는 묻지 않습니다.</p>
+<form data-xfer-form novalidate>
+${certPicker().replace('<div class="field"><label for="npki-pw">', '<div class="field" hidden><label for="npki-pw">')}
+<div class="field"><label for="xfer-code">휴대폰에 나온 인증번호 12자리</label>
+  <input id="xfer-code" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="0000-0000-0000"></div>
+<div class="actions"><button type="submit" class="btn primary">휴대폰으로 보내기</button></div>
+</form>
+</section>
+${SCRIPTS}`, 'my');
+}
+
+module.exports = { npkiPage, certsPage, verifyPage, transferPage, consentBox };

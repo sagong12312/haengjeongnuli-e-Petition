@@ -148,3 +148,77 @@ test('공동인증서 연결 → 증명서 발급 → 내려받기 → 문서 �
   r = await agent('GET', '/my/certs');
   assert.match(r.text, /먼저 <a href="\/my\/npki">공동인증서를 연결/);
 });
+
+test('PC → 휴대폰 인증서 옮기기: 같은 회원만, 한 번만, 중계 서버는 암호문만 본다', async (t) => {
+  const s = await startStack({ limits: { signup: { limit: 100, windowMs: 60000 }, login: { limit: 100, windowMs: 60000 } } });
+  t.after(() => s.close());
+  const phone = makeAgent(s.url);
+  let r = await phone('GET', '/my/npki/transfer');
+  assert.equal(r.status, 303, '로그인해야 쓴다');
+  let f = await open(s, phone, '/signup');
+  r = await phone('POST', '/signup', { ...member, _csrf: f.csrf, captchaId: f.captchaId, captcha: f.captcha });
+  assert.equal(r.status, 303, r.text);
+  // 같은 회원이 PC 에서 로그인
+  const pc = makeAgent(s.url);
+  f = await open(s, pc, '/login');
+  r = await pc('POST', '/login', { _csrf: f.csrf, loginId: member.loginId, password: member.password, captchaId: f.captchaId, captcha: f.captcha });
+  assert.equal(r.status, 303, r.text);
+  // 다른 회원
+  const other = makeAgent(s.url);
+  f = await open(s, other, '/signup');
+  r = await other('POST', '/signup', { ...member, loginId: 'kim_npki', name: '김철수', email: 'kim@example.com', mobile: '01099998888', _csrf: f.csrf, captchaId: f.captchaId, captcha: f.captcha });
+  assert.equal(r.status, 303, r.text);
+
+  // 휴대폰: 공개키를 올리고 번호를 받음
+  f = await open(s, phone, '/my/npki/transfer');
+  assert.match(f.page.text, /data-xfer-start/);
+  const csrfPhone = hidden(f.page.text, '_csrf') || /id="xfer-csrf" value="([^"]+)"/.exec(f.page.text)[1];
+  const ecdh = crypto.createECDH('prime256v1');
+  const phonePub = ecdh.generateKeys().toString('base64url');
+  r = await phone('POST', '/my/npki/transfer', { _csrf: 'bad', pub: phonePub });
+  assert.equal(r.status, 403);
+  r = await phone('POST', '/my/npki/transfer', { _csrf: csrfPhone, pub: 'short' });
+  assert.equal(r.status, 400);
+  r = await phone('POST', '/my/npki/transfer', { _csrf: csrfPhone, pub: phonePub });
+  const { id } = JSON.parse(r.text);
+  assert.match(id, /^\d{8}$/);
+
+  // 다른 회원은 번호를 알아도 못 씀
+  r = await other('GET', `/my/npki/transfer/${id}/key`);
+  assert.equal(r.status, 404);
+  r = await other('GET', `/my/npki/transfer/${id}`);
+  assert.equal(r.status, 404);
+
+  // PC: 공개키를 받아 암호화해 보냄
+  r = await phone('GET', `/my/npki/transfer/${id}`);
+  assert.deepEqual(JSON.parse(r.text), { ok: true, ready: false });
+  r = await pc('GET', `/my/npki/transfer/${id}/key`);
+  assert.equal(JSON.parse(r.text).pub, phonePub);
+  const pcEcdh = crypto.createECDH('prime256v1');
+  const pcPub = pcEcdh.generateKeys();
+  const aes = pcEcdh.computeSecret(Buffer.from(phonePub, 'base64url'));
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', aes, iv);
+  const plain = JSON.stringify({ items: [{ cert: CERT.toString('base64'), key: KEY.toString('base64') }] });
+  const data = Buffer.concat([c.update(plain), c.final(), c.getAuthTag()]);
+  const fpc = await open(s, pc, '/my/npki/transfer');
+  const csrfPc = /id="xfer-csrf" value="([^"]+)"/.exec(fpc.page.text)[1];
+  r = await pc('POST', `/my/npki/transfer/${id}`, { _csrf: csrfPc, pub: pcPub.toString('base64url'), iv: iv.toString('base64url'), data: data.toString('base64url') });
+  assert.equal(r.status, 200, r.text);
+  r = await pc('POST', `/my/npki/transfer/${id}`, { _csrf: csrfPc, pub: pcPub.toString('base64url'), iv: iv.toString('base64url'), data: data.toString('base64url') });
+  assert.notEqual(r.status, 200, '두 번 보낼 수 없음');
+
+  // 휴대폰: 받아서 풂 (WebCrypto ECDH deriveKey AES-GCM-256 = 공유 비밀 그대로)
+  r = await phone('GET', `/my/npki/transfer/${id}`);
+  const got = JSON.parse(r.text);
+  assert.equal(got.ready, true);
+  const key = ecdh.computeSecret(Buffer.from(got.pub, 'base64url'));
+  const raw = Buffer.from(got.data, 'base64url');
+  const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(got.iv, 'base64url'));
+  d.setAuthTag(raw.subarray(raw.length - 16));
+  const out = JSON.parse(Buffer.concat([d.update(raw.subarray(0, raw.length - 16)), d.final()]).toString());
+  assert.equal(out.items[0].cert, CERT.toString('base64'));
+  // 한 번 받으면 사라짐
+  r = await phone('GET', `/my/npki/transfer/${id}`);
+  assert.equal(r.status, 404);
+});

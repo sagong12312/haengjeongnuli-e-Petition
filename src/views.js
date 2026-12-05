@@ -98,10 +98,10 @@ ${body}
   </div>
 </footer>
 <nav class="tabbar no-print" aria-label="자주 쓰는 메뉴">
-  <a href="/complaints/new"${active === 'new' ? ' aria-current="page"' : ''}><span aria-hidden="true">✎</span>신청</a>
-  <a href="/lookup"${active === 'lookup' ? ' aria-current="page"' : ''}><span aria-hidden="true">🔍</span>조회</a>
-  <a href="${ctx.member ? '/my' : '/login'}"${active === 'my' || active === 'login' ? ' aria-current="page"' : ''}><span aria-hidden="true">👤</span>${ctx.member ? '내 민원' : '로그인'}</a>
-  <a href="/sitemap"><span aria-hidden="true">☰</span>전체</a>
+  <a href="/complaints/new"${active === 'new' ? ' aria-current="page"' : ''}><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>신청</a>
+  <a href="/lookup"${active === 'lookup' ? ' aria-current="page"' : ''}><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>조회</a>
+  <a href="${ctx.member ? '/my' : '/login'}"${active === 'my' || active === 'login' ? ' aria-current="page"' : ''}><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2.25c-3 0-9 1.5-9 4.5V21h18v-2.25c0-3-6-4.5-9-4.5z"/></svg>${ctx.member ? '내 민원' : '로그인'}</a>
+  <a href="/sitemap"><svg class="tab-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>전체</a>
 </nav>
 <a class="to-top no-print" href="#main" data-to-top hidden>맨 위로</a>
 </body>
