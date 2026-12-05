@@ -672,3 +672,14 @@
     }
   });
 })();
+
+// 28) 동의 '모두' 체크 (각 항목은 따로 남고, 하나라도 풀면 '모두'도 풀림)
+(function () {
+  Array.prototype.forEach.call(document.querySelectorAll('[data-check-all]'), function (all) {
+    var items = document.querySelectorAll('[data-consent="' + all.getAttribute('data-check-all') + '"]');
+    function sync() { all.checked = items.length > 0 && Array.prototype.every.call(items, function (x) { return x.checked; }); }
+    all.addEventListener('change', function () { Array.prototype.forEach.call(items, function (i) { i.checked = all.checked; }); });
+    Array.prototype.forEach.call(items, function (i) { i.addEventListener('change', sync); });
+    sync();
+  });
+})();

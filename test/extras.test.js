@@ -66,7 +66,7 @@ test('가입 아이디 확인·로그인 연장·내 민원 제목 찾기', asyn
   const r = await agent('POST', '/signup', {
     _csrf: hidden(page.text, '_csrf'), captchaId: cid, captcha: cid ? s.app.captchas.peek(cid) : undefined,
     loginId: 'kim_minsu', password: 'Blue-River-77', password2: 'Blue-River-77', name: '김민수', mobile: '01012345678',
-    email: '', address: '', termsConsent: 'true', privacyConsent: 'true',
+    email: '', address: '', termsConsent: 'true', privacyConsent: 'true', over14: 'true',
   });
   assert.ok(r.status === 303 || r.status === 302, r.text.slice(0, 300));
   const taken = JSON.parse((await agent('GET', '/signup/check?loginId=kim_minsu')).text);

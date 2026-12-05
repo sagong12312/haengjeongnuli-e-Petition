@@ -138,6 +138,19 @@ function validateComplaintForm(f, opts = {}) {
   else if (password !== password2) errors.password2 = '비밀번호 확인이 같지 않습니다.';
 
   if (!privacyConsent) errors.privacyConsent = '개인정보 수집·이용에 동의해야 민원을 접수할 수 있습니다.';
+  // 선택 동의와 만 14세 미만 법정대리인 동의 (개인정보 보호법 제22조·제22조의2)
+  const thirdPartyConsent = f.thirdPartyConsent === 'true';
+  const sensitiveConsent = f.sensitiveConsent === 'true';
+  const surveyConsent = f.surveyConsent === 'true';
+  const minor = f.minor === 'true';
+  const guardianName = minor ? str(f.guardianName) : '';
+  const guardianPhone = minor ? normalizePhone(str(f.guardianPhone)) : null;
+  const guardianConsent = minor && f.guardianConsent === 'true';
+  if (minor) {
+    if (!guardianName || len(guardianName) > 100) errors.guardianName = '만 14세 미만이면 법정대리인 이름을 적어 주세요.';
+    if (!guardianPhone) errors.guardianPhone = '법정대리인 연락처를 010-1234-5678 꼴로 적어 주세요.';
+    if (!guardianConsent) errors.guardianConsent = '만 14세 미만이면 법정대리인이 동의해야 접수할 수 있습니다.';
+  }
 
   const payload = {
     kind,
@@ -155,6 +168,13 @@ function validateComplaintForm(f, opts = {}) {
     password,
     publicConsent,
     privacyConsent,
+    thirdPartyConsent,
+    sensitiveConsent,
+    surveyConsent,
+    minor,
+    guardianName: minor ? guardianName : null,
+    guardianPhone: minor ? guardianPhone : null,
+    guardianConsent,
   };
   if (opts.member) {
     payload.memberId = opts.member.memberId;
@@ -222,6 +242,7 @@ function validateSignupForm(f) {
   const termsConsent = f.termsConsent === 'true';
   const privacyConsent = f.privacyConsent === 'true';
   if (!termsConsent) errors.termsConsent = '이용약관에 동의해야 가입할 수 있습니다.';
+  if (f.over14 !== 'true') errors.over14 = '만 14세 이상만 가입할 수 있습니다 (만 14세 미만은 법정대리인 동의를 받아 비회원으로 신청해 주세요).';
   if (!privacyConsent) errors.privacyConsent = '개인정보 수집·이용에 동의해야 가입할 수 있습니다.';
   return { errors, payload: { loginId, password, ...profile, termsConsent, privacyConsent } };
 }

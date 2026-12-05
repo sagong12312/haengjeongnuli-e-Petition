@@ -246,6 +246,8 @@ ${errorSummary(errors, message)}
   ${PRIVACY_TABLE(ctx)}
   <label class="check"><input type="checkbox" name="privacyConsent" value="true"${v.privacyConsent === 'true' ? ' checked' : ''}${aria(errors, 'privacyConsent')}> 위 개인정보 수집·이용에 동의합니다.</label>
   ${fieldError(errors, 'privacyConsent')}
+  <label class="check"><input type="checkbox" name="over14" value="true"${v.over14 === 'true' ? ' checked' : ''}${aria(errors, 'over14')}> 만 14세 이상입니다. <span class="hint">(만 14세 미만은 가입하지 않고, 민원 신청 때 법정대리인 동의를 받아 신청할 수 있습니다)</span></label>
+  ${fieldError(errors, 'over14')}
 </fieldset>
 ${captchaField(captchaId, errors)}
 <div class="actions"><button type="submit" class="btn primary">가입하기</button></div>

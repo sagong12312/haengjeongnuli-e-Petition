@@ -15,6 +15,7 @@ test('올바른 입력은 규격 5-1 JSON 꼴로 바뀐다', () => {
     kind: 'OTHER', category: 'ROAD', lawInterpretation: false, name: '홍길동', mobile: '010-1234-5678', homePhone: null,
     email: null, address: null, fax: null, notifyMethod: null, title: '가로등 고장',
     content: '중앙로 가로등이 꺼져 있습니다.', password: 'abc12345', publicConsent: true, privacyConsent: true,
+    thirdPartyConsent: false, sensitiveConsent: false, surveyConsent: false, minor: false, guardianName: null, guardianPhone: null, guardianConsent: false,
   });
 });
 
@@ -99,3 +100,20 @@ test('민원 분야: 고르지 않거나 없는 값이면 안내', () => {
   assert.match(v({ ...base, category: 'NOPE' }).errors.category, /분야를 골라/);
   assert.equal(v({ ...base, category: 'ANIMAL' }).payload.category, 'ANIMAL');
 });
+
+test('선택 동의와 만 14세 미만 법정대리인 동의', () => {
+  const ok = validateComplaintForm({ ...base, thirdPartyConsent: 'true', surveyConsent: 'true' });
+  assert.deepEqual(ok.errors, {});
+  assert.equal(ok.payload.thirdPartyConsent, true);
+  assert.equal(ok.payload.sensitiveConsent, false);
+  assert.equal(ok.payload.surveyConsent, true);
+  const minor = validateComplaintForm({ ...base, minor: 'true' });
+  assert.ok(minor.errors.guardianName);
+  assert.ok(minor.errors.guardianPhone);
+  assert.ok(minor.errors.guardianConsent);
+  const withGuardian = validateComplaintForm({ ...base, minor: 'true', guardianName: '홍부모', guardianPhone: '01098765432', guardianConsent: 'true' });
+  assert.deepEqual(withGuardian.errors, {});
+  assert.equal(withGuardian.payload.guardianPhone, '010-9876-5432');
+  assert.equal(withGuardian.payload.minor, true);
+});
+

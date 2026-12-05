@@ -12,7 +12,7 @@ async function open(s, agent, path) {
 
 const member = {
   loginId: 'hong_gildong', password: 'Blue-River-77', password2: 'Blue-River-77', name: '홍길동',
-  mobile: '01012345678', email: 'hong@example.com', address: '', termsConsent: 'true', privacyConsent: 'true',
+  mobile: '01012345678', email: 'hong@example.com', address: '', termsConsent: 'true', privacyConsent: 'true', over14: 'true',
 };
 
 const complaint = {

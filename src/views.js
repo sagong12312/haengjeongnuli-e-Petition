@@ -292,18 +292,46 @@ ${ctx.member ? `<p class="hint">${esc(ctx.member.name)}님 회원 정보로 이�
 </fieldset>
 
 <fieldset>
-  <legend>개인정보 수집·이용 동의 <span class="req">(필수)</span></legend>
+  <legend>개인정보 동의</legend>
+  <p class="hint">각 항목을 따로 읽고 동의해 주세요 (개인정보 보호법 제22조). 선택 항목은 동의하지 않아도 민원을 접수할 수 있습니다.</p>
+  <label class="check consent-all"><input type="checkbox" data-check-all="consent"> <strong>아래 항목에 모두 동의합니다</strong> (선택 항목 포함)</label>
+  <h3 class="consent-h">1. 개인정보 수집·이용 동의 <span class="req">(필수)</span></h3>
   <table class="privacy">
     <caption>개인정보 수집·이용 안내 (개인정보 보호법 제15조)</caption>
     <tbody>
       <tr><th scope="row">수집 항목</th><td>필수: 이름, 민원 내용 / 선택: 휴대전화, 집 전화, 이메일, 주소, 팩스 (통지 방법에 따라 해당 항목은 필수)</td></tr>
-      <tr><th scope="row">수집·이용 목적</th><td>민원 접수·처리, 처리 상황 및 결과 통지</td></tr>
+      <tr><th scope="row">수집·이용 목적</th><td>민원 접수·처리(담당 부서 이관·부서 간 협의 포함), 처리 상황 및 결과 통지</td></tr>
       <tr><th scope="row">보유·이용 기간</th><td>${esc(ctx.privacyRetention)}</td></tr>
       <tr><th scope="row">동의를 거부할 권리와 불이익</th><td>동의를 거부할 수 있습니다. 다만 동의하지 않으면 인터넷으로 민원을 접수할 수 없으며, 기관 민원 창구·우편 등 다른 방법으로 신청하실 수 있습니다.</td></tr>
     </tbody>
   </table>
-  <label class="check"><input type="checkbox" name="privacyConsent" value="true"${v.privacyConsent === 'true' ? ' checked' : ''}${aria(errors, 'privacyConsent')}> 위 개인정보 수집·이용에 동의합니다.</label>
+  <label class="check"><input type="checkbox" name="privacyConsent" value="true" data-consent="consent"${v.privacyConsent === 'true' ? ' checked' : ''}${aria(errors, 'privacyConsent')}> 위 개인정보 수집·이용에 동의합니다.</label>
   ${fieldError(errors, 'privacyConsent')}
+
+  <h3 class="consent-h">2. 개인정보 제3자 제공 동의 <span class="opt">(선택)</span></h3>
+  <table class="privacy"><tbody>
+    <tr><th scope="row">제공받는 자</th><td>민원 소관 행정기관·공공기관 (민원 이송·처리 협조 기관)</td></tr>
+    <tr><th scope="row">제공 목적</th><td>민원 이송, 관계 기관 협조·사실 확인</td></tr>
+    <tr><th scope="row">제공 항목</th><td>이름, 연락처, 주소, 민원 내용, 첨부파일</td></tr>
+    <tr><th scope="row">보유·이용 기간</th><td>제공받는 기관의 민원 처리 기록 보존기간</td></tr>
+    <tr><th scope="row">동의를 거부할 권리와 불이익</th><td>거부해도 민원은 접수됩니다. 다만 다른 기관의 협조가 필요한 처리가 늦어질 수 있습니다 (법령에 따른 이송은 동의와 관계없이 할 수 있습니다).</td></tr>
+  </tbody></table>
+  <label class="check"><input type="checkbox" name="thirdPartyConsent" value="true" data-consent="consent"${v.thirdPartyConsent === 'true' ? ' checked' : ''}> 위 제3자 제공에 동의합니다.</label>
+
+  <h3 class="consent-h">3. 민감정보 처리 동의 <span class="opt">(선택)</span></h3>
+  <p class="hint">민원 내용·첨부에 건강, 장애 등 민감정보가 들어 있으면 민원 처리에만 씁니다. 동의하지 않으면 민감정보는 적지 말아 주세요.</p>
+  <label class="check"><input type="checkbox" name="sensitiveConsent" value="true" data-consent="consent"${v.sensitiveConsent === 'true' ? ' checked' : ''}> 민감정보 처리에 동의합니다.</label>
+
+  <h3 class="consent-h">4. 만족도 조사·민원서비스 평가 동의 <span class="opt">(선택)</span></h3>
+  <p class="hint">처리가 끝난 뒤 만족도 조사 연락을 드리고, 민원서비스 평가 기관(국민권익위원회 등)에 이름·연락처·처리 결과를 제공할 수 있습니다. 조사·평가가 끝나면 지웁니다. 거부해도 불이익이 없습니다.</p>
+  <label class="check"><input type="checkbox" name="surveyConsent" value="true" data-consent="consent"${v.surveyConsent === 'true' ? ' checked' : ''}> 만족도 조사·평가를 위한 제공에 동의합니다.</label>
+
+  <h3 class="consent-h">5. 만 14세 미만이신가요?</h3>
+  <label class="check"><input type="checkbox" name="minor" value="true"${v.minor === 'true' ? ' checked' : ''}> 신청인이 만 14세 미만입니다 (법정대리인 동의가 필요합니다 — 개인정보 보호법 제22조의2)</label>
+  <div class="field"><label for="guardianName">법정대리인 이름</label><input id="guardianName" name="guardianName" value="${esc(v.guardianName)}" maxlength="100"${aria(errors, 'guardianName')}>${fieldError(errors, 'guardianName')}</div>
+  <div class="field"><label for="guardianPhone">법정대리인 연락처</label><input id="guardianPhone" name="guardianPhone" type="tel" value="${esc(v.guardianPhone)}" maxlength="20" placeholder="010-1234-5678"${aria(errors, 'guardianPhone')}>${fieldError(errors, 'guardianPhone')}</div>
+  <label class="check"><input type="checkbox" name="guardianConsent" value="true"${v.guardianConsent === 'true' ? ' checked' : ''}${aria(errors, 'guardianConsent')}> 법정대리인으로서 위 내용에 동의합니다.</label>
+  ${fieldError(errors, 'guardianConsent')}
 </fieldset>
 
 <fieldset>
