@@ -19,6 +19,7 @@ const { parseMultipart } = require('./multipart');
 const { checkAttachments } = require('./attachments');
 const { SessionStore } = require('./session');
 const { createPortalRoutes } = require('./portalRoutes');
+const { createCertRoutes } = require('./certRoutes');
 const secapps = require('./secapps');
 const { createExtras } = require('./extras');
 
@@ -30,6 +31,8 @@ const STATIC = {
   '/static/style.css': { file: path.join(__dirname, '..', 'public', 'style.css'), type: 'text/css; charset=utf-8' },
   '/static/app.js': { file: path.join(__dirname, '..', 'public', 'app.js'), type: 'text/javascript; charset=utf-8' },
   '/static/theme.js': { file: path.join(__dirname, '..', 'public', 'theme.js'), type: 'text/javascript; charset=utf-8' },
+  '/static/npki.js': { file: path.join(__dirname, '..', 'public', 'npki.js'), type: 'text/javascript; charset=utf-8' },
+  '/static/npki-ui.js': { file: path.join(__dirname, '..', 'public', 'npki-ui.js'), type: 'text/javascript; charset=utf-8' },
   '/static/icon.svg': { file: path.join(__dirname, '..', 'public', 'icon.svg'), type: 'image/svg+xml' },
   '/static/icon-180.png': { file: path.join(__dirname, '..', 'public', 'icon-180.png'), type: 'image/png' },
   '/static/icon-192.png': { file: path.join(__dirname, '..', 'public', 'icon-192.png'), type: 'image/png' },
@@ -307,6 +310,9 @@ function createApp({ config, nuri, logger = console, captcha, limits = {}, sessi
   const portal = createPortalRoutes({
     nuri, config, sessions, captchas, limiters, send, readForm, csrfToken, verifyCsrf, notFound, tooMany, rc, redirect,
   });
+  const certs = createCertRoutes({
+    nuri, config, limiters, send, readForm, csrfToken, verifyCsrf, notFound, tooMany, rc, redirect, sessions,
+  });
 
   /* -------------------------------------------------------------- 공개 목록 */
 
@@ -550,6 +556,7 @@ function createApp({ config, nuri, logger = console, captcha, limits = {}, sessi
         return res.end(svg);
       }
       if (await portal.get(req, res, ip, url)) return undefined;
+      if (await certs.get(req, res, ip, url)) return undefined;
       if (await extras.get(req, res, ip, url)) return undefined;
       return notFound(res);
     }
@@ -558,6 +565,7 @@ function createApp({ config, nuri, logger = console, captcha, limits = {}, sessi
       if (p === '/complaints') return submitComplaint(req, res, ip);
       if (p === '/lookup') return lookup(req, res, ip);
       if (await portal.post(req, res, ip, url)) return undefined;
+      if (await certs.post(req, res, ip, url)) return undefined;
     }
 
     res.setHeader('Allow', 'GET, HEAD, POST');

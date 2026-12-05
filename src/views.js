@@ -76,7 +76,7 @@ function layout(ctx, title, body, active = '') {
   <div class="menu-panel" id="site-menu">
   <div class="util wrap">
     <ul aria-label="회원 메뉴">${ctx.member
-    ? `<li><span class="who">${esc(ctx.member.name)}님</span></li>${ctx.sessionIdleSec ? `<li><button type="button" class="linkish session-left" data-session-idle="${Number(ctx.sessionIdleSec)}" title="누르면 로그인 시간을 연장합니다">자동 로그아웃 <span data-left>${Math.floor(ctx.sessionIdleSec / 60)}분</span></button></li>` : ''}<li><a href="/my"${active === 'my' ? ' aria-current="page"' : ''}>내 민원</a></li><li><a href="/my/profile">내 정보</a></li><li><a href="/logout">로그아웃</a></li>`
+    ? `<li><span class="who">${esc(ctx.member.name)}님</span></li>${ctx.sessionIdleSec ? `<li><button type="button" class="linkish session-left" data-session-idle="${Number(ctx.sessionIdleSec)}" title="누르면 로그인 시간을 연장합니다">자동 로그아웃 <span data-left>${Math.floor(ctx.sessionIdleSec / 60)}분</span></button></li>` : ''}<li><a href="/my"${active === 'my' ? ' aria-current="page"' : ''}>내 민원</a></li><li><a href="/my/certs">증명서 발급</a></li><li><a href="/my/profile">내 정보</a></li><li><a href="/logout">로그아웃</a></li>`
     : `<li><a href="/login"${active === 'login' ? ' aria-current="page"' : ''}>로그인</a></li><li><a href="/signup"${active === 'signup' ? ' aria-current="page"' : ''}>회원가입</a></li>`}</ul>
     <button type="button" class="btn small" data-font-toggle aria-pressed="false">글자 크게</button>
     <button type="button" class="btn small theme-toggle" data-theme-toggle aria-label="화면 색 바꾸기"><span class="ico" aria-hidden="true" data-theme-ico>◐</span> <span data-theme-name>자동</span></button>
@@ -92,7 +92,7 @@ ${body}
 </main>
 <footer class="site">
   <div class="wrap">
-    <p><a href="/guide">민원 안내</a> · <a href="/help">도움말</a> · <a href="/contact">찾아오는 길</a> · <a href="/stats">처리 통계</a> · <a href="/sitemap">전체 메뉴</a> · <a href="/terms">이용약관</a> · <a href="/privacy"><strong>개인정보 처리방침</strong></a> · <a href="/en" lang="en">English</a></p>
+    <p><a href="/guide">민원 안내</a> · <a href="/help">도움말</a> · <a href="/contact">찾아오는 길</a> · <a href="/stats">처리 통계</a> · <a href="/verify">문서 진위확인</a> · <a href="/sitemap">전체 메뉴</a> · <a href="/terms">이용약관</a> · <a href="/privacy"><strong>개인정보 처리방침</strong></a> · <a href="/en" lang="en">English</a></p>
     <p>${esc(ctx.orgName)} · 문의 ${telLinks(ctx.orgContact)}</p>
     <p>법정민원(구비서류·수수료가 있는 민원)은 <a href="https://www.gov.kr" rel="noopener noreferrer">정부24</a> 또는 기관 민원 창구에서 신청하세요.</p>
   </div>

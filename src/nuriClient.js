@@ -210,6 +210,22 @@ function createNuriClient({ baseUrl, secret, timeoutMs = 10000, ca, logger = con
     memberComplaint(memberId, receiptNo, clientIp) {
       return request('GET', `/members/${encodeURIComponent(String(memberId))}/complaints/${encodeURIComponent(receiptNo)}`, undefined, clientIp);
     },
+    /* 공동인증서 연결·증명서 인터넷 발급·문서 진위확인 */
+    npkiChallenge(memberId, purpose, clientIp) {
+      return request('POST', `/members/${encodeURIComponent(String(memberId))}/npki/challenge`, { purpose }, clientIp);
+    },
+    npkiStatus(memberId, clientIp) { return request('GET', `/members/${encodeURIComponent(String(memberId))}/npki`, undefined, clientIp); },
+    npkiRegister(memberId, body, clientIp) {
+      return request('POST', `/members/${encodeURIComponent(String(memberId))}/npki`, body, clientIp);
+    },
+    npkiRevoke(memberId, clientIp) { return request('POST', `/members/${encodeURIComponent(String(memberId))}/npki/revoke`, {}, clientIp); },
+    certForms(clientIp) { return request('GET', '/cert-forms', undefined, clientIp); },
+    issueCert(memberId, body, clientIp) { return request('POST', `/members/${encodeURIComponent(String(memberId))}/certs`, body, clientIp); },
+    myCerts(memberId, clientIp) { return request('GET', `/members/${encodeURIComponent(String(memberId))}/certs`, undefined, clientIp); },
+    myCert(memberId, issueNo, clientIp) {
+      return request('GET', `/members/${encodeURIComponent(String(memberId))}/certs/${encodeURIComponent(String(issueNo))}`, undefined, clientIp);
+    },
+    verifyCert(issueNo, regNo, clientIp) { return request('POST', '/certs/verify', { issueNo, regNo }, clientIp); },
     close() { agent.destroy(); },
   };
 }

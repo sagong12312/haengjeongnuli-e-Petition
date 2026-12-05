@@ -355,7 +355,7 @@ ${input(v, errors, 'email', '이메일', 'type="email" maxlength="200" autocompl
 ${input(v, errors, 'address', '주소', 'maxlength="500" autocomplete="street-address"')}
 <div class="actions"><button type="submit" class="btn primary">저장</button></div>
 </form>
-<ul class="links"><li><a href="/my/password">비밀번호 바꾸기</a></li><li><a href="/my/withdraw">회원 탈퇴</a></li></ul>
+<ul class="links"><li><a href="/my/npki">공동인증서 연결</a></li><li><a href="/my/certs">증명서 발급</a></li><li><a href="/my/password">비밀번호 바꾸기</a></li><li><a href="/my/withdraw">회원 탈퇴</a></li></ul>
 <form method="post" action="/my/sessions/logout-others" class="inline-block">
 <input type="hidden" name="_csrf" value="${esc(csrf)}">
 <p class="hint">다른 PC·휴대폰에 로그인한 채로 두고 왔으면 그 기기들을 모두 로그아웃시킵니다. 이 기기는 그대로입니다.</p>

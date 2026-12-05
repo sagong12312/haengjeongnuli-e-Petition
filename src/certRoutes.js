@@ -1,0 +1,283 @@
+'use strict';
+/**
+ * 공동인증서 연결(/my/npki), 증명서 인터넷 발급(/my/certs), 문서 진위확인(/verify).
+ *
+ * 공동인증서 개인키·비밀번호는 브라우저(public/npki.js) 안에서만 씁니다. 이 서버는 인증서(공개 정보)와 서명 값만 받아
+ * 행정누리로 넘기고, 서명할 문장은 행정누리가 준 1회용 값으로 여기서 만들어 브라우저에 줍니다.
+ */
+const crypto = require('node:crypto');
+const cv = require('./certViews');
+const views = require('./views');
+const { NuriApiError } = require('./nuriClient');
+
+const ISSUE_NO_RE = /^\d{4}-\d{6}$/;
+const REG_NO_RE = /^[0-9A-Za-z-]{6,30}$/;
+const B64_RE = /^[A-Za-z0-9+/=]{16,20000}$/;
+
+function createCertRoutes(h) {
+  const { nuri, config, limiters, send, readForm, csrfToken, verifyCsrf, notFound, tooMany, rc, redirect, sessions } = h;
+  const csrf = (req, res) => csrfToken(req, res, config.cookieSecure);
+  const BAD_CSRF = '화면을 연 지 오래되었거나 잘못된 요청입니다. 다시 해 주세요.';
+
+  /** 진위확인 원본: 10분 동안만 여는 1회용 주소 (메모리) */
+  const verifyPdfs = new Map();
+  function keepPdf(b64, issueNo) {
+    const now = Date.now();
+    for (const [k, v] of verifyPdfs) if (v.expires < now) verifyPdfs.delete(k);
+    while (verifyPdfs.size >= 200) verifyPdfs.delete(verifyPdfs.keys().next().value);
+    const token = crypto.randomBytes(18).toString('base64url');
+    verifyPdfs.set(token, { b64, issueNo, expires: now + 10 * 60_000 });
+    return token;
+  }
+
+  function needLogin(req, res, url) {
+    if (req.member) return false;
+    redirect(res, `/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+    return true;
+  }
+
+  function memberGone(req, res, e) {
+    if (e instanceof NuriApiError && e.code === 'member_not_found') {
+      sessions.destroy(req, res);
+      redirect(res, '/login');
+      return true;
+    }
+    return false;
+  }
+
+  function json(res, status, body) {
+    res.statusCode = status;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(JSON.stringify(body));
+  }
+
+  function pdf(res, b64, fileName, download) {
+    const buf = Buffer.from(String(b64 || ''), 'base64');
+    if (buf.length < 5 || buf.subarray(0, 5).toString('latin1') !== '%PDF-') return notFound(res);
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const name = String(fileName || 'certificate.pdf').replace(/[\r\n"\\]/g, '_');
+    res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="certificate.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`);
+    res.end(buf);
+  }
+
+  async function consents(ip) {
+    try {
+      return (await nuri.certForms(ip)) || {};
+    } catch (e) {
+      if (e instanceof NuriApiError) return {};
+      throw e;
+    }
+  }
+
+  /* ------------------------------------------------------------ 공동인증서 연결 */
+
+  async function showNpki(req, res, ip, url, extra = {}, status = 200) {
+    if (needLogin(req, res, url)) return;
+    if (!limiters.read.take(ip)) return tooMany(res, limiters.read, ip);
+    let st;
+    try {
+      st = (await nuri.npkiStatus(req.member.memberId, ip)) || {};
+    } catch (e) {
+      if (memberGone(req, res, e)) return;
+      throw e;
+    }
+    const forms = await consents(ip);
+    const notice = url.searchParams.get('linked') === '1' ? '공동인증서를 연결했습니다. 이제 증명서를 바로 발급받을 수 있습니다.'
+      : url.searchParams.get('revoked') === '1' ? '공동인증서 연결을 끊었습니다.' : '';
+    send(res, status, cv.npkiPage(rc(req), { status: st, consents: forms.consents || [], notice, csrf: csrf(req, res), ...extra }));
+  }
+
+  /** 서명할 문장 만들기 (브라우저 → 여기 → 행정누리 1회용 값) */
+  async function challenge(req, res, ip) {
+    if (!req.member) return json(res, 401, { ok: false, message: '다시 로그인해 주세요.' });
+    if (!limiters.action.take(ip)) return json(res, 429, { ok: false, message: '잠시 뒤에 다시 해 주세요.' });
+    const form = await readForm(req);
+    if (!verifyCsrf(req, form._csrf)) return json(res, 403, { ok: false, message: BAD_CSRF });
+    const mid = req.member.memberId;
+    try {
+      if (form.purpose === 'register') {
+        const regNo = String(form.regNo || '').trim();
+        if (!REG_NO_RE.test(regNo)) return json(res, 400, { ok: false, message: '행정등록번호를 확인해 주세요.' });
+        const c = await nuri.npkiChallenge(mid, 'register', ip);
+        return json(res, 200, { ok: true, message: `HJN-NPKI|register|${mid}|${regNo}|${c.challenge}` });
+      }
+      if (form.purpose === 'issue') {
+        const formId = String(form.formId || '').trim();
+        const purpose = String(form.certPurpose || '').trim();
+        if (!/^\d{1,18}$/.test(formId)) return json(res, 400, { ok: false, message: '증명서 종류를 고르세요.' });
+        if (!purpose || purpose.length > 100) return json(res, 400, { ok: false, message: '용도를 100자 안으로 적어 주세요.' });
+        const c = await nuri.npkiChallenge(mid, 'issue', ip);
+        return json(res, 200, { ok: true, message: `HJN-NPKI|issue|${mid}|${BigInt(formId)}|${purpose}|${c.challenge}` });
+      }
+    } catch (e) {
+      if (e instanceof NuriApiError) return json(res, 400, { ok: false, message: e.publicMessage || '다시 해 주세요.' });
+      throw e;
+    }
+    return json(res, 400, { ok: false, message: '잘못된 요청입니다.' });
+  }
+
+  async function register(req, res, ip, url) {
+    if (needLogin(req, res, url)) return;
+    if (!limiters.login.take(ip)) return tooMany(res, limiters.login, ip);
+    const form = await readForm(req);
+    const values = { regNo: String(form.regNo || '').trim(), consent: form.consent === 'true' };
+    const again = (status, errors, message = '') => showNpki(req, res, ip, url, { values, errors, message }, status);
+    if (!verifyCsrf(req, form._csrf)) return again(403, {}, BAD_CSRF);
+    const errors = {};
+    if (!REG_NO_RE.test(values.regNo)) errors.regNo = '행정등록번호를 확인해 주세요.';
+    if (!/^\d{4}-?\d{4}$/.test(String(form.code || '').trim())) errors.code = '연결코드 8자리를 넣어 주세요.';
+    if (!values.consent) errors.consent = '개인정보 수집·이용에 동의해야 연결할 수 있습니다.';
+    if (Object.keys(errors).length) return again(400, errors);
+    if (!B64_RE.test(form.cert || '') || !B64_RE.test(form.signature || '')) return again(400, {}, '공동인증서로 서명하지 못했습니다. 인증서 파일과 비밀번호를 확인해 주세요.');
+    try {
+      await nuri.npkiRegister(req.member.memberId, {
+        regNo: values.regNo, code: String(form.code).trim(), cert: form.cert, signature: form.signature, consent: true,
+      }, ip);
+    } catch (e) {
+      if (memberGone(req, res, e)) return;
+      if (e instanceof NuriApiError) return again(400, {}, e.publicMessage || '연결하지 못했습니다.');
+      throw e;
+    }
+    redirect(res, '/my/npki?linked=1');
+  }
+
+  async function revoke(req, res, ip, url) {
+    if (needLogin(req, res, url)) return;
+    if (!limiters.action.take(ip)) return tooMany(res, limiters.action, ip);
+    const form = await readForm(req);
+    if (!verifyCsrf(req, form._csrf)) return showNpki(req, res, ip, url, { message: BAD_CSRF }, 403);
+    try {
+      await nuri.npkiRevoke(req.member.memberId, ip);
+    } catch (e) {
+      if (memberGone(req, res, e)) return;
+      throw e;
+    }
+    redirect(res, '/my/npki?revoked=1');
+  }
+
+  /* ------------------------------------------------------------ 증명서 발급 */
+
+  async function showCerts(req, res, ip, url, extra = {}, status = 200) {
+    if (needLogin(req, res, url)) return;
+    if (!limiters.read.take(ip)) return tooMany(res, limiters.read, ip);
+    let st;
+    let mine;
+    try {
+      st = (await nuri.npkiStatus(req.member.memberId, ip)) || {};
+      mine = (await nuri.myCerts(req.member.memberId, ip)) || {};
+    } catch (e) {
+      if (memberGone(req, res, e)) return;
+      throw e;
+    }
+    const forms = await consents(ip);
+    const issued = url.searchParams.get('issued') || '';
+    send(res, status, cv.certsPage(rc(req), {
+      forms: forms.items || [], consents: forms.consents || [], issued: mine.items || [], linked: !!st.linked,
+      issuedNo: ISSUE_NO_RE.test(issued) ? issued : '', csrf: csrf(req, res), ...extra,
+    }));
+  }
+
+  async function issue(req, res, ip, url) {
+    if (needLogin(req, res, url)) return;
+    if (!limiters.action.take(ip)) return tooMany(res, limiters.action, ip);
+    const form = await readForm(req);
+    const values = { formId: String(form.formId || ''), purpose: String(form.purpose || '').trim(), consent: form.consent === 'true' };
+    const again = (status, errors, message = '') => showCerts(req, res, ip, url, { values, errors, message }, status);
+    if (!verifyCsrf(req, form._csrf)) return again(403, {}, BAD_CSRF);
+    const errors = {};
+    if (!/^\d{1,18}$/.test(values.formId)) errors.formId = '증명서 종류를 고르세요.';
+    if (!values.purpose || values.purpose.length > 100) errors.purpose = '용도를 100자 안으로 적어 주세요.';
+    if (!values.consent) errors.consent = '개인정보 수집·이용에 동의해야 발급할 수 있습니다.';
+    if (Object.keys(errors).length) return again(400, errors);
+    if (!B64_RE.test(form.cert || '') || !B64_RE.test(form.signature || '')) return again(400, {}, '공동인증서로 서명하지 못했습니다. 인증서 파일과 비밀번호를 확인해 주세요.');
+    let out;
+    try {
+      out = await nuri.issueCert(req.member.memberId, {
+        formId: Number(values.formId), purpose: values.purpose, cert: form.cert, signature: form.signature, consent: true,
+      }, ip);
+    } catch (e) {
+      if (memberGone(req, res, e)) return;
+      if (e instanceof NuriApiError) return again(400, {}, e.publicMessage || '발급하지 못했습니다.');
+      throw e;
+    }
+    redirect(res, `/my/certs?issued=${encodeURIComponent(out.issueNo)}`);
+  }
+
+  async function myPdf(req, res, ip, url, no) {
+    if (needLogin(req, res, url)) return;
+    if (!limiters.read.take(ip)) return tooMany(res, limiters.read, ip);
+    let out;
+    try {
+      out = await nuri.myCert(req.member.memberId, no, ip);
+    } catch (e) {
+      if (memberGone(req, res, e)) return;
+      if (e instanceof NuriApiError && e.status === 404) return notFound(res);
+      throw e;
+    }
+    pdf(res, out.pdf, out.fileName, url.searchParams.get('download') === '1');
+  }
+
+  /* ------------------------------------------------------------ 문서 진위확인 */
+
+  function showVerify(req, res, extra = {}, status = 200) {
+    send(res, status, cv.verifyPage(rc(req), { csrf: csrf(req, res), ...extra }));
+  }
+
+  async function verify(req, res, ip) {
+    if (!limiters.action.take(ip)) return tooMany(res, limiters.action, ip);
+    const form = await readForm(req);
+    const values = { issueNo: String(form.issueNo || '').trim(), regNo: String(form.regNo || '').trim() };
+    if (!verifyCsrf(req, form._csrf)) return showVerify(req, res, { values, message: BAD_CSRF }, 403);
+    if (!ISSUE_NO_RE.test(values.issueNo)) return showVerify(req, res, { values, errors: { issueNo: '문서확인번호는 2026-000123 모양입니다.' } }, 400);
+    if (values.regNo && !REG_NO_RE.test(values.regNo)) return showVerify(req, res, { values, errors: { regNo: '행정등록번호를 확인해 주세요.' } }, 400);
+    let result;
+    try {
+      result = await nuri.verifyCert(values.issueNo, values.regNo || null, ip);
+    } catch (e) {
+      if (e instanceof NuriApiError) return showVerify(req, res, { values, message: e.publicMessage || '확인하지 못했습니다.' }, 400);
+      throw e;
+    }
+    const pdfToken = result && result.pdf ? keepPdf(result.pdf, result.issueNo) : '';
+    if (result) delete result.pdf;
+    showVerify(req, res, { values, result, pdfToken });
+  }
+
+  function verifyPdf(req, res, ip, token) {
+    if (!limiters.read.take(ip)) return tooMany(res, limiters.read, ip);
+    const v = verifyPdfs.get(token);
+    if (!v || v.expires < Date.now()) return send(res, 404, views.errorPage(rc(req), 404, '열 수 없습니다', '원본 보기 시간(10분)이 지났습니다. 진위확인을 다시 해 주세요.'));
+    pdf(res, v.b64, `원본_${v.issueNo}.pdf`, false);
+  }
+
+  /* ------------------------------------------------------------ 길 찾기 */
+
+  async function get(req, res, ip, url) {
+    const p = url.pathname;
+    if (p === '/my/npki') return (await showNpki(req, res, ip, url), true);
+    if (p === '/my/certs') return (await showCerts(req, res, ip, url), true);
+    let mm = /^\/my\/certs\/(\d{4}-\d{6})\/pdf$/.exec(p);
+    if (mm) return (await myPdf(req, res, ip, url, mm[1]), true);
+    if (p === '/verify') return (showVerify(req, res), true);
+    mm = /^\/verify\/pdf\/([A-Za-z0-9_-]{20,40})$/.exec(p);
+    if (mm) return (verifyPdf(req, res, ip, mm[1]), true);
+    return false;
+  }
+
+  async function post(req, res, ip, url) {
+    const p = url.pathname;
+    if (p === '/my/npki/challenge') return (await challenge(req, res, ip), true);
+    if (p === '/my/npki') return (await register(req, res, ip, url), true);
+    if (p === '/my/npki/revoke') return (await revoke(req, res, ip, url), true);
+    if (p === '/my/certs') return (await issue(req, res, ip, url), true);
+    if (p === '/verify') return (await verify(req, res, ip), true);
+    return false;
+  }
+
+  return { get, post };
+}
+
+module.exports = { createCertRoutes };

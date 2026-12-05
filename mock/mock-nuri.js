@@ -66,6 +66,25 @@ function createMockNuri({
   const tokens = new Map(); // actionToken → { receiptNo, exp }
   const likes = new Set(); // id:ip
   const members = new Map(); // memberId → 회원
+  // 공동인증서·증명서 (개발·시험용): 행정등록번호 → { name, code }, 회원번호 → 연결, 발급 기록
+  const citizens = new Map();
+  const npkiLinks = new Map();
+  const npkiChallenges = new Map();
+  const issuedCerts = [];
+  const CERT_FORMS = [{ formId: 1, name: '기본증명서(일반)' }, { formId: 2, name: '가족관계기록부(일반)' },
+    { formId: 3, name: '기본등록표(등본)' }, { formId: 4, name: '기본등록표(초본)' }];
+  const CONSENT_ROWS = [{ label: '수집·이용 목적', text: '시험' }, { label: '수집 항목', text: '시험' },
+    { label: '보유·이용 기간', text: '시험' }, { label: '동의를 거부할 권리', text: '동의하지 않을 수 있습니다.' }];
+  function addCitizen(regNo, name, code) { citizens.set(regNo, { regNo, name, code }); }
+  function npkiCheck(certB64, sigB64, message) {
+    const nodeCrypto = require('node:crypto');
+    try {
+      const x = new nodeCrypto.X509Certificate(Buffer.from(String(certB64), 'base64'));
+      const okSig = nodeCrypto.verify('sha256', Buffer.from(message, 'utf8'), x.publicKey, Buffer.from(String(sigB64), 'base64'));
+      const cn = (/CN=([^\n]*)/.exec(x.subject) || [])[1] || '';
+      return okSig ? { holder: cn.replace(/\(.*$/, '').trim(), fingerprint: x.fingerprint256, issuer: x.issuer, notAfter: x.validTo } : null;
+    } catch { return null; }
+  }
   let nextMemberId = 1;
   const issueToken = (rec) => {
     const t = crypto.randomBytes(24).toString('base64url');
@@ -449,6 +468,20 @@ function createMockNuri({
       mem.lastLoginAt = kst(new Date(now()));
       return ok(res, { ...memberView(mem), previousLoginAt: prev });
     }
+    if (G && p === '/cert-forms') {
+      return ok(res, { items: CERT_FORMS, consentVersion: 'test', consents: [
+        { key: 'npki', title: '전자민원 공동인증서 연결을 위한 개인정보 수집·이용', required: true, rows: CONSENT_ROWS },
+        { key: 'issue', title: '증명서(기본·가족관계 등) 발급을 위한 개인정보 수집·이용', required: true, rows: CONSENT_ROWS }] });
+    }
+    if (P && p === '/certs/verify') {
+      if (!/^\d{4}-\d{6}$/.test(String(b.issueNo || ''))) return fail(res, 400, 'bad_request', '문서확인번호는 2026-000123 모양입니다.');
+      const d = issuedCerts.find((x) => x.issueNo === b.issueNo);
+      if (!d) return ok(res, { issueNo: b.issueNo, found: false });
+      const out = { issueNo: d.issueNo, found: true, certType: d.certType, issuedAt: d.issuedAt, subject: d.name[0] + '*' + d.name.slice(-1),
+        applicant: d.name[0] + '*' + d.name.slice(-1), issuedBy: '인터넷 발급', regNoChecked: !!b.regNo, regNoMatched: b.regNo === d.regNo };
+      if (out.regNoMatched) out.pdf = d.pdf;
+      return ok(res, out);
+    }
     m = /^\/members\/(\d+)(\/.*)?$/.exec(p);
     if (m) {
       const mem = members.get(Number(m[1]));
@@ -472,6 +505,59 @@ function createMockNuri({
         for (const r of complaints.values()) if (r.memberId === mem.memberId) { r.memberId = null; n += 1; }
         members.delete(mem.memberId);
         return ok(res, { deleted: true, complaints: n });
+      }
+      if (P && rest === '/npki/challenge') {
+        if (b.purpose !== 'register' && b.purpose !== 'issue') return fail(res, 400, 'bad_request', 'purpose');
+        const c = require('node:crypto').randomBytes(12).toString('base64url');
+        npkiChallenges.set(mem.memberId + ':' + b.purpose, c);
+        return ok(res, { challenge: c, expiresInSeconds: 300 });
+      }
+      const take = (purpose) => { const k = mem.memberId + ':' + purpose; const c = npkiChallenges.get(k); npkiChallenges.delete(k); return c; };
+      const npkiStatusOf = () => {
+        const l = npkiLinks.get(mem.memberId);
+        return l ? { linked: true, checksChain: false, holder: l.holder, issuer: l.issuer, serial: '1', notAfter: '2036-01-01T00:00',
+          linkedAt: l.linkedAt, lastUsedAt: null, name: l.name, regNo: '****' + l.regNo.slice(-4) } : { linked: false, checksChain: false };
+      };
+      if (G && rest === '/npki') return ok(res, npkiStatusOf());
+      if (P && rest === '/npki') {
+        if (b.consent !== true) return fail(res, 400, 'consent_required', '개인정보 수집·이용에 동의해야 공동인증서를 연결할 수 있습니다.');
+        const ch = take('register');
+        if (!ch) return fail(res, 400, 'challenge_expired', '서명 시간이 지났습니다. 처음부터 다시 해 주세요.');
+        const cz = citizens.get(b.regNo);
+        if (!cz || String(b.code).replace(/\D/g, '') !== cz.code.replace(/\D/g, '')) return fail(res, 400, 'not_matched', '행정등록번호 또는 연결코드가 맞지 않습니다.');
+        const c = npkiCheck(b.cert, b.signature, `HJN-NPKI|register|${mem.memberId}|${b.regNo}|${ch}`);
+        if (!c) return fail(res, 400, 'bad_signature', '서명을 확인하지 못했습니다.');
+        if (c.holder !== cz.name) return fail(res, 400, 'name_mismatch', '공동인증서 소유자 이름이 행정등록부 이름과 다릅니다.');
+        cz.code = 'used';
+        npkiLinks.set(mem.memberId, { ...c, name: cz.name, regNo: cz.regNo, linkedAt: kst(new Date(now())) });
+        return ok(res, npkiStatusOf());
+      }
+      if (P && rest === '/npki/revoke') { npkiLinks.delete(mem.memberId); return ok(res, npkiStatusOf()); }
+      if (P && rest === '/certs') {
+        if (b.consent !== true) return fail(res, 400, 'consent_required', '개인정보 수집·이용에 동의해야 증명서를 발급할 수 있습니다.');
+        const ch = take('issue');
+        if (!ch) return fail(res, 400, 'challenge_expired', '서명 시간이 지났습니다. 처음부터 다시 해 주세요.');
+        const l = npkiLinks.get(mem.memberId);
+        if (!l) return fail(res, 403, 'no_cert', '연결된 공동인증서가 없습니다.');
+        const c = npkiCheck(b.cert, b.signature, `HJN-NPKI|issue|${mem.memberId}|${b.formId}|${String(b.purpose).trim()}|${ch}`);
+        if (!c) return fail(res, 400, 'bad_signature', '서명을 확인하지 못했습니다.');
+        if (c.fingerprint !== l.fingerprint) return fail(res, 403, 'other_cert', '연결된 공동인증서가 아닙니다.');
+        const f = CERT_FORMS.find((x) => x.formId === Number(b.formId));
+        if (!f) return fail(res, 400, 'issue_failed', '증명서 종류를 고르세요.');
+        const issueNo = `2026-${String(900000 + issuedCerts.length + 1)}`;
+        const pdf = Buffer.from(`%PDF-1.4\n% mock ${f.name} ${l.name} ${issueNo}\n%%EOF\n`).toString('base64');
+        issuedCerts.push({ issueNo, memberId: mem.memberId, certType: f.name, purpose: String(b.purpose).trim(), name: l.name, regNo: l.regNo,
+          issuedAt: kst(new Date(now())), pdf });
+        return ok(res, { issueNo, fileName: `${f.name}_${issueNo}.pdf`, pdf });
+      }
+      if (G && rest === '/certs') {
+        return ok(res, { items: issuedCerts.filter((x) => x.memberId === mem.memberId).reverse()
+          .map((x) => ({ issueNo: x.issueNo, certType: x.certType, purpose: x.purpose, issuedAt: x.issuedAt, hasPdf: true })) });
+      }
+      const cm = /^\/certs\/(\d{4}-\d{6})$/.exec(rest);
+      if (G && cm) {
+        const d = issuedCerts.find((x) => x.issueNo === cm[1] && x.memberId === mem.memberId);
+        return d ? ok(res, { issueNo: d.issueNo, fileName: `${d.certType}_${d.issueNo}.pdf`, pdf: d.pdf }) : fail(res, 404, 'not_found', '발급 기록이 없습니다.');
       }
       const mine = [...complaints.values()].filter((r) => r.memberId === mem.memberId).reverse();
       if (G && rest === '/complaints') {
@@ -511,7 +597,8 @@ function createMockNuri({
     addFaq('민원 신청', '첨부파일은 몇 개까지 붙일 수 있나요?', '3개까지, 하나에 5MB까지입니다.');
   }
 
-  return { handler, complaints, complete, accessLog, dispositions, notices, faqs, members, addNotice, addFaq, securityApps, addSecurityApp };
+  return { handler, complaints, complete, accessLog, dispositions, notices, faqs, members, addNotice, addFaq, securityApps, addSecurityApp,
+    addCitizen, npkiLinks, issuedCerts };
 }
 
 if (require.main === module) {
