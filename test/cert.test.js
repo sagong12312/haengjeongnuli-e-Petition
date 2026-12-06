@@ -120,25 +120,50 @@ test('공동인증서 연결 → 증명서 발급 → 내려받기 → 문서 �
   r = await stranger('GET', `/my/certs/${no}/pdf`);
   assert.equal(r.status, 303);
 
-  // 문서 진위확인 (누구나)
-  f = await open(s, stranger, '/verify');
-  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: no, regNo: '' });
+  // 문서 진위확인 (누구나): 문서확인번호 + 발급일자
+  f = await open(s, stranger, `/verify?no=${no}&date=2026-01-01`);
+  assert.match(f.page.text, new RegExp(`value="${no}"`));
+  assert.match(f.page.text, /enctype="multipart\/form-data"/);
+  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: no, issueDate: '2001-01-01', regNo: '' });
+  assert.match(r.text, /발급한 기록이 없습니다/); // 발급일자가 다르면 없음
+  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: no, issueDate: '', regNo: '' });
+  assert.equal(r.status, 400);
+  assert.match(r.text, /발급일자를 넣어 주세요/);
+  const today = String(s.mock.issuedCerts.find((x) => x.issueNo === no).issuedAt).slice(0, 10);
+  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: no, issueDate: today, regNo: '' });
   assert.equal(r.status, 200);
   assert.match(r.text, /발급 사실이 있습니다/);
   assert.match(r.text, /홍\*동/);
   assert.ok(!r.text.includes('원본 보기'));
-  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: no, regNo: '19850301-00000-0000000-0' });
+  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: no, issueDate: today, regNo: '19850301-00000-0000000-0' });
   assert.match(r.text, /맞지 않습니다/);
-  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: no, regNo });
+  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: no, issueDate: today, regNo });
   const token = /href="\/verify\/pdf\/([A-Za-z0-9_-]+)"/.exec(r.text)[1];
-  r = await stranger('GET', `/verify/pdf/${token}`);
-  assert.equal(r.status, 200);
-  assert.ok(r.text.startsWith('%PDF-'));
-  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: '2026-000001', regNo: '' });
-  assert.match(r.text, /발급한 기록이 없습니다/);
-  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: 'abc', regNo: '' });
+  const orig = await fetch(s.url + `/verify/pdf/${token}`);
+  assert.equal(orig.status, 200);
+  const original = Buffer.from(await orig.arrayBuffer());
+  assert.ok(original.subarray(0, 5).toString() === '%PDF-');
+  // 받은 PDF 파일 진본확인: 그대로면 같음, 고친 파일은 다름, PDF 아니면 거절
+  const upload = (buf, name = 'cert.pdf') => {
+    const fd = new FormData();
+    fd.append('_csrf', f.csrf); fd.append('issueNo', no); fd.append('issueDate', today); fd.append('regNo', '');
+    fd.append('file', new Blob([buf], { type: 'application/pdf' }), name);
+    return stranger('POST', '/verify', fd);
+  };
+  r = await upload(original);
+  assert.equal(r.status, 200, r.text);
+  assert.match(r.text, /원본과 같은 파일입니다/);
+  const edited = Buffer.from(original); edited[edited.length - 3] ^= 1;
+  r = await upload(edited, 'edited.pdf');
+  assert.match(r.text, /원본과 다른 파일입니다/);
+  r = await upload(Buffer.from('hello'), 'x.pdf');
   assert.equal(r.status, 400);
-  r = await stranger('POST', '/verify', { _csrf: 'bad', issueNo: no, regNo: '' });
+  assert.match(r.text, /PDF 파일만/);
+  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: '2026-000001', issueDate: today, regNo: '' });
+  assert.match(r.text, /발급한 기록이 없습니다/);
+  r = await stranger('POST', '/verify', { _csrf: f.csrf, issueNo: 'abc', issueDate: today, regNo: '' });
+  assert.equal(r.status, 400);
+  r = await stranger('POST', '/verify', { _csrf: 'bad', issueNo: no, issueDate: today, regNo: '' });
   assert.equal(r.status, 403);
 
   // 연결 끊기

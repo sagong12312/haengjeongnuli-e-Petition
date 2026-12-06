@@ -475,10 +475,16 @@ function createMockNuri({
     }
     if (P && p === '/certs/verify') {
       if (!/^\d{4}-\d{6}$/.test(String(b.issueNo || ''))) return fail(res, 400, 'bad_request', '문서확인번호는 2026-000123 모양입니다.');
-      const d = issuedCerts.find((x) => x.issueNo === b.issueNo);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.issueDate || ''))) return fail(res, 400, 'bad_request', '발급일자를 2026-01-31 모양으로 넣어 주세요.');
+      if (b.sha256 && !/^[0-9a-fA-F]{64}$/.test(String(b.sha256))) return fail(res, 400, 'bad_request', '파일 확인값이 올바르지 않습니다.');
+      const d = issuedCerts.find((x) => x.issueNo === b.issueNo && String(x.issuedAt).slice(0, 10) === b.issueDate);
       if (!d) return ok(res, { issueNo: b.issueNo, found: false });
       const out = { issueNo: d.issueNo, found: true, certType: d.certType, issuedAt: d.issuedAt, subject: d.name[0] + '*' + d.name.slice(-1),
-        applicant: d.name[0] + '*' + d.name.slice(-1), issuedBy: '인터넷 발급', regNoChecked: !!b.regNo, regNoMatched: b.regNo === d.regNo };
+        applicant: d.name[0] + '*' + d.name.slice(-1), issuedBy: '인터넷 발급', hasOriginal: true, regNoChecked: !!b.regNo, regNoMatched: b.regNo === d.regNo };
+      if (b.sha256) {
+        out.fileChecked = true;
+        out.fileMatched = crypto.createHash('sha256').update(Buffer.from(d.pdf, 'base64')).digest('hex') === String(b.sha256).toLowerCase();
+      }
       if (out.regNoMatched) out.pdf = d.pdf;
       return ok(res, out);
     }
@@ -597,7 +603,7 @@ function createMockNuri({
     addFaq('민원 신청', '첨부파일은 몇 개까지 붙일 수 있나요?', '3개까지, 하나에 5MB까지입니다.');
   }
 
-  return { handler, complaints, complete, accessLog, dispositions, notices, faqs, members, addNotice, addFaq, securityApps, addSecurityApp,
+  return { handler, issuedCerts, complaints, complete, accessLog, dispositions, notices, faqs, members, addNotice, addFaq, securityApps, addSecurityApp,
     addCitizen, npkiLinks, issuedCerts };
 }
 

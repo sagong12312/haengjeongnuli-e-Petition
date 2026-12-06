@@ -150,11 +150,19 @@ ${issued.length ? `<div class="table-wrap"><table class="list stack">
 ${SCRIPTS}`, 'my');
 }
 
-function verifyPage(ctx, { values = {}, errors = {}, message = '', result = null, pdfToken = '', csrf }) {
+function verifyPage(ctx, { values = {}, errors = {}, message = '', result = null, pdfToken = '', fileName = '', csrf }) {
   let out = '';
   if (result) {
+    let file = '';
+    if (result.fileChecked) {
+      file = result.fileMatched
+        ? `<div class="alert alert-ok" role="status"><p><strong>올린 파일(${esc(fileName)})은 발급한 원본과 같은 파일입니다.</strong></p><p>발급한 뒤 한 글자도 고쳐지지 않았습니다.</p></div>`
+        : `<div class="alert alert-error" role="alert"><p><strong>올린 파일(${esc(fileName)})은 발급한 원본과 다른 파일입니다.</strong></p>
+<p>내용이 고쳐졌거나 다시 저장·편집된 파일입니다. ${result.hasOriginal ? '아래 행정등록번호를 넣어 원본을 받아 내용을 대조해 보세요.' : '발급 기관에 문의하세요.'}</p></div>`;
+    }
     out = result.found ? `<section class="card" aria-live="polite">
 <h2>발급 사실이 있습니다</h2>
+${file}
 <dl class="kv">
   <dt>문서확인번호</dt><dd>${esc(result.issueNo)}</dd>
   <dt>증명서</dt><dd>${esc(result.certType)}</dd>
@@ -167,17 +175,27 @@ ${result.regNoChecked ? (result.regNoMatched
     ? (pdfToken ? `<p><strong>행정등록번호가 맞습니다.</strong> 보관된 원본과 받은 문서를 대조해 보세요.</p>
 <p><a class="btn primary" href="/verify/pdf/${esc(pdfToken)}" target="_blank" rel="noopener">원본 보기 (10분 동안)</a></p>` : '<p>행정등록번호가 맞습니다. 다만 보관된 원본 파일이 없습니다.</p>')
     : '<p class="err">문서에 적힌 행정등록번호와 맞지 않습니다. 위·변조를 의심해 보세요.</p>') : ''}
-</section>` : `<div class="alert alert-error" role="alert"><p><strong>그 문서확인번호로 발급한 기록이 없습니다.</strong></p><p>번호를 다시 확인하고, 그래도 없으면 위·변조 문서일 수 있으니 발급 기관에 문의하세요.</p></div>`;
+</section>` : `<div class="alert alert-error" role="alert"><p><strong>그 문서확인번호와 발급일자로 발급한 기록이 없습니다.</strong></p>
+<p>증명서에 적힌 번호와 발급일자를 다시 확인하세요. 그래도 없으면 위·변조 문서일 수 있으니 발급 기관에 문의하세요.</p></div>`;
   }
   return layout(ctx, '문서 진위확인', `
 <h1>문서 진위확인</h1>
-<p>이 기관이 발급한 증명서(창구·인터넷)가 실제로 발급된 것인지 확인합니다. 로그인하지 않아도 됩니다.</p>
+<p>이 기관이 발급한 증명서(창구·인터넷)가 실제로 발급된 것인지 확인합니다. 로그인하지 않아도 됩니다.
+  문서확인번호와 발급일자는 증명서 위·아래쪽에 적혀 있습니다.</p>
 ${errorSummary(errors, message)}
-<form method="post" action="/verify" novalidate>
+<form method="post" action="/verify" enctype="multipart/form-data" novalidate>
 <input type="hidden" name="_csrf" value="${esc(csrf)}">
 <div class="field"><label for="issueNo">문서확인번호</label>
   <input id="issueNo" name="issueNo" maxlength="20" placeholder="예: 2026-000123" value="${esc(values.issueNo)}" required${aria(errors, 'issueNo')}>
   ${fieldError(errors, 'issueNo')}</div>
+<div class="field"><label for="issueDate">발급일자</label>
+  <input id="issueDate" name="issueDate" type="date" value="${esc(values.issueDate)}" required${aria(errors, 'issueDate')}>
+  ${fieldError(errors, 'issueDate')}</div>
+<div class="field"><label for="vfile">받은 PDF 파일 (선택)</label>
+  <p class="hint" id="vfile-hint">증명서를 PDF 파일로 받았다면 올려 주세요. 발급한 원본과 같은 파일(고쳐지지 않은 파일)인지 알려 드립니다.
+    파일은 확인에만 쓰고 저장하지 않습니다 (행정누리에는 파일 지문(SHA-256)만 보내 비교).</p>
+  <input id="vfile" name="file" type="file" accept="application/pdf,.pdf" aria-describedby="vfile-hint"${aria(errors, 'file')}>
+  ${fieldError(errors, 'file')}</div>
 <div class="field"><label for="regNo">문서에 적힌 행정등록번호 (선택)</label>
   <p class="hint" id="regNo-hint">함께 넣으면 보관된 원본(PDF)을 받아 받은 문서와 한 줄씩 대조할 수 있습니다.</p>
   <input id="regNo" name="regNo" maxlength="30" autocomplete="off" value="${esc(values.regNo)}" aria-describedby="regNo-hint">

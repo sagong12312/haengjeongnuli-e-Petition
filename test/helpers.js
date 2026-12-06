@@ -36,12 +36,13 @@ async function startStack({ mockOpts = {}, clientSecret = SECRET, limits, config
 function makeAgent(base) {
   const jar = {};
   return async function req(method, path, form, headers = {}) {
-    const body = form ? new URLSearchParams(form).toString() : undefined;
+    const multipart = form instanceof FormData;
+    const body = multipart ? form : form ? new URLSearchParams(form).toString() : undefined;
     const res = await fetch(base + path, {
       method,
       redirect: 'manual',
       headers: {
-        ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+        ...(body && !multipart ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
         Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; '),
         ...headers,
       },

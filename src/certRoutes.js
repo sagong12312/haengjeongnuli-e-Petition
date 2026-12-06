@@ -16,6 +16,7 @@ const { NuriApiError } = require('./nuriClient');
 
 const ISSUE_NO_RE = /^\d{4}-\d{6}$/;
 const REG_NO_RE = /^[0-9A-Za-z-]{6,30}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const B64_RE = /^[A-Za-z0-9+/=]{16,20000}$/;
 
 const HELPER_DIR = path.join(__dirname, '..', 'helper');
@@ -276,21 +277,30 @@ function createCertRoutes(h) {
 
   async function verify(req, res, ip) {
     if (!limiters.action.take(ip)) return tooMany(res, limiters.action, ip);
-    const form = await readForm(req);
-    const values = { issueNo: String(form.issueNo || '').trim(), regNo: String(form.regNo || '').trim() };
+    const form = await readForm(req, { allowMultipart: true });
+    const values = {
+      issueNo: String(form.issueNo || '').trim(), issueDate: String(form.issueDate || '').trim(), regNo: String(form.regNo || '').trim(),
+    };
     if (!verifyCsrf(req, form._csrf)) return showVerify(req, res, { values, message: BAD_CSRF }, 403);
-    if (!ISSUE_NO_RE.test(values.issueNo)) return showVerify(req, res, { values, errors: { issueNo: '문서확인번호는 2026-000123 모양입니다.' } }, 400);
-    if (values.regNo && !REG_NO_RE.test(values.regNo)) return showVerify(req, res, { values, errors: { regNo: '행정등록번호를 확인해 주세요.' } }, 400);
+    const errors = {};
+    if (!ISSUE_NO_RE.test(values.issueNo)) errors.issueNo = '문서확인번호는 2026-000123 모양입니다.';
+    if (!DATE_RE.test(values.issueDate)) errors.issueDate = '증명서에 적힌 발급일자를 넣어 주세요.';
+    if (values.regNo && !REG_NO_RE.test(values.regNo)) errors.regNo = '행정등록번호를 확인해 주세요.';
+    // 받은 PDF 파일: 내용 지문(SHA-256)만 행정누리에 보내 원본과 같은 파일인지 묻는다 (파일은 보내지도 남기지도 않음)
+    const file = (form._files || []).find((f) => f.field === 'file' && f.data && f.data.length > 0);
+    if (file && !file.data.subarray(0, 5).equals(Buffer.from('%PDF-'))) errors.file = 'PDF 파일만 확인할 수 있습니다.';
+    if (Object.keys(errors).length) return showVerify(req, res, { values, errors }, 400);
+    const sha256 = file ? crypto.createHash('sha256').update(file.data).digest('hex') : null;
     let result;
     try {
-      result = await nuri.verifyCert(values.issueNo, values.regNo || null, ip);
+      result = await nuri.verifyCert({ issueNo: values.issueNo, issueDate: values.issueDate, regNo: values.regNo || null, sha256 }, ip);
     } catch (e) {
       if (e instanceof NuriApiError) return showVerify(req, res, { values, message: e.publicMessage || '확인하지 못했습니다.' }, 400);
       throw e;
     }
     const pdfToken = result && result.pdf ? keepPdf(result.pdf, result.issueNo) : '';
     if (result) delete result.pdf;
-    showVerify(req, res, { values, result, pdfToken });
+    showVerify(req, res, { values, result, pdfToken, fileName: file ? file.filename : '' });
   }
 
   function verifyPdf(req, res, ip, token) {
@@ -392,7 +402,12 @@ function createCertRoutes(h) {
     if (p === '/my/certs') return (await showCerts(req, res, ip, url), true);
     let mm = /^\/my\/certs\/(\d{4}-\d{6})\/pdf$/.exec(p);
     if (mm) return (await myPdf(req, res, ip, url, mm[1]), true);
-    if (p === '/verify') return (showVerify(req, res), true);
+    if (p === '/verify') {
+      const q = url.searchParams;
+      const no = String(q.get('no') || '').trim();
+      const day = String(q.get('date') || '').trim();
+      return (showVerify(req, res, { values: { issueNo: ISSUE_NO_RE.test(no) ? no : '', issueDate: DATE_RE.test(day) ? day : '' } }), true);
+    }
     if (p === '/my/npki/transfer') {
       if (needLogin(req, res, url)) return true;
       return (send(res, 200, cv.transferPage(rc(req), { csrf: csrf(req, res) })), true);

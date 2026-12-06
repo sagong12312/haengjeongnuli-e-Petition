@@ -225,7 +225,9 @@ function createNuriClient({ baseUrl, secret, timeoutMs = 10000, ca, logger = con
     myCert(memberId, issueNo, clientIp) {
       return request('GET', `/members/${encodeURIComponent(String(memberId))}/certs/${encodeURIComponent(String(issueNo))}`, undefined, clientIp);
     },
-    verifyCert(issueNo, regNo, clientIp) { return request('POST', '/certs/verify', { issueNo, regNo }, clientIp); },
+    verifyCert({ issueNo, issueDate, regNo = null, sha256 = null }, clientIp) {
+      return request('POST', '/certs/verify', { issueNo, issueDate, regNo, sha256 }, clientIp);
+    },
     close() { agent.destroy(); },
   };
 }
