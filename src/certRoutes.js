@@ -140,6 +140,23 @@ function createCertRoutes(h) {
   }
 
   /** 서명할 문장 만들기 (브라우저 → 여기 → 행정누리 1회용 값) */
+  /** 발급 전에 인증서 확인을 미리 시작 (행정누리가 뒤에서 함). 실패해도 발급 때 다시 확인하므로 조용히 넘어간다 */
+  async function precheck(req, res, ip) {
+    if (!req.member) return json(res, 401, { ok: false });
+    if (!limiters.action.take(ip)) return json(res, 429, { ok: false });
+    const form = await readForm(req);
+    if (!verifyCsrf(req, form._csrf)) return json(res, 403, { ok: false, message: BAD_CSRF });
+    const cert = String(form.cert || '');
+    if (!/^[A-Za-z0-9+/=]{100,24000}$/.test(cert)) return json(res, 400, { ok: false });
+    try {
+      const r = await nuri.npkiPrecheck(req.member.memberId, cert, ip);
+      return json(res, 200, { ok: true, started: !!(r && r.started) });
+    } catch (e) {
+      if (e instanceof NuriApiError) return json(res, 200, { ok: true, started: false });
+      throw e;
+    }
+  }
+
   async function challenge(req, res, ip) {
     if (!req.member) return json(res, 401, { ok: false, message: '다시 로그인해 주세요.' });
     if (!limiters.action.take(ip)) return json(res, 429, { ok: false, message: '잠시 뒤에 다시 해 주세요.' });
@@ -424,6 +441,7 @@ function createCertRoutes(h) {
   async function post(req, res, ip, url) {
     const p = url.pathname;
     if (p === '/my/npki/challenge') return (await challenge(req, res, ip), true);
+    if (p === '/my/npki/precheck') return (await precheck(req, res, ip), true);
     if (p === '/my/npki') return (await register(req, res, ip, url), true);
     if (p === '/my/npki/revoke') return (await revoke(req, res, ip, url), true);
     if (p === '/my/certs') return (await issue(req, res, ip, url), true);

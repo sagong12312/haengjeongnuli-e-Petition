@@ -70,6 +70,7 @@ function createMockNuri({
   const citizens = new Map();
   const npkiLinks = new Map();
   const npkiChallenges = new Map();
+  const prechecks = [];
   const issuedCerts = [];
   const CERT_FORMS = [{ formId: 1, name: '기본증명서(일반)' }, { formId: 2, name: '가족관계기록부(일반)' },
     { formId: 3, name: '기본등록표(등본)' }, { formId: 4, name: '기본등록표(초본)' }];
@@ -512,6 +513,11 @@ function createMockNuri({
         members.delete(mem.memberId);
         return ok(res, { deleted: true, complaints: n });
       }
+      if (P && rest === '/npki/precheck') {
+        const link = npkiLinks.get(mem.memberId);
+        prechecks.push({ memberId: mem.memberId, cert: b.cert });
+        return ok(res, { started: !!(link && b.cert) });
+      }
       if (P && rest === '/npki/challenge') {
         if (b.purpose !== 'register' && b.purpose !== 'issue') return fail(res, 400, 'bad_request', 'purpose');
         const c = require('node:crypto').randomBytes(12).toString('base64url');
@@ -603,7 +609,7 @@ function createMockNuri({
     addFaq('민원 신청', '첨부파일은 몇 개까지 붙일 수 있나요?', '3개까지, 하나에 5MB까지입니다.');
   }
 
-  return { handler, issuedCerts, complaints, complete, accessLog, dispositions, notices, faqs, members, addNotice, addFaq, securityApps, addSecurityApp,
+  return { handler, issuedCerts, prechecks, complaints, complete, accessLog, dispositions, notices, faqs, members, addNotice, addFaq, securityApps, addSecurityApp,
     addCitizen, npkiLinks, issuedCerts };
 }
 

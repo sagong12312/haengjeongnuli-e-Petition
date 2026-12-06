@@ -161,7 +161,7 @@
       var r = document.createElement('input');
       r.type = 'radio'; r.name = 'npki-choice-' + (self.root.id || 'p'); r.id = 'npki-c-' + it.id;
       r.checked = self.selected === it.id; r.disabled = expired;
-      r.addEventListener('change', function () { self.selected = it.id; self.say(''); });
+      r.addEventListener('change', function () { self.selected = it.id; self.say(''); if (self.onSelect) self.onSelect(it); });
       td0.appendChild(r);
       var td1 = document.createElement('td');
       var lb = document.createElement('label');
@@ -208,6 +208,18 @@
     var certField = form.querySelector('input[name="cert"]');
     var sigField = form.querySelector('input[name="signature"]');
     var busy = false;
+
+    // 발급: 인증서를 고르면 비밀번호를 넣는 동안 서버가 인증기관 확인(폐지 여부 등)을 미리 해 둔다 → 발급이 빨라짐
+    if (form.getAttribute('data-npki') === 'issue') {
+      var prechecked = {};
+      picker.onSelect = function (it) {
+        if (!it || prechecked[it.id]) return;
+        prechecked[it.id] = true;
+        post('/my/npki/precheck', { _csrf: form.querySelector('input[name="_csrf"]').value, cert: it.cert }).catch(function () {});
+      };
+      pw.addEventListener('focus', function () { picker.onSelect(picker.current()); });
+      picker.onSelect(picker.current());
+    }
 
     form.addEventListener('submit', function (e) {
       if (sigField.value) return; // 서명을 마친 두 번째 제출

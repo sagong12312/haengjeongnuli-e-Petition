@@ -214,6 +214,9 @@ function createNuriClient({ baseUrl, secret, timeoutMs = 10000, ca, logger = con
     npkiChallenge(memberId, purpose, clientIp) {
       return request('POST', `/members/${encodeURIComponent(String(memberId))}/npki/challenge`, { purpose }, clientIp);
     },
+    npkiPrecheck(memberId, cert, clientIp) {
+      return request('POST', `/members/${encodeURIComponent(String(memberId))}/npki/precheck`, { cert }, clientIp);
+    },
     npkiStatus(memberId, clientIp) { return request('GET', `/members/${encodeURIComponent(String(memberId))}/npki`, undefined, clientIp); },
     npkiRegister(memberId, body, clientIp) {
       return request('POST', `/members/${encodeURIComponent(String(memberId))}/npki`, body, clientIp);

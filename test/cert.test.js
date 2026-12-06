@@ -97,6 +97,15 @@ test('공동인증서 연결 → 증명서 발급 → 내려받기 → 문서 �
   f = await open(s, agent, '/my/certs');
   assert.match(f.page.text, /기본증명서\(일반\)/);
   assert.match(f.page.text, /증명서\(기본·가족관계 등\) 발급을 위한 개인정보 수집·이용/);
+  // 인증서를 고르면 발급 전에 미리 확인을 시작한다 (연결된 인증서만)
+  r = await agent('POST', '/my/npki/precheck', { _csrf: f.csrf, cert: CERT.toString('base64') });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(r.text), { ok: true, started: true });
+  assert.equal(s.mock.prechecks.at(-1).cert, CERT.toString('base64'));
+  r = await agent('POST', '/my/npki/precheck', { _csrf: f.csrf, cert: 'x' });
+  assert.equal(r.status, 400);
+  r = await agent('POST', '/my/npki/precheck', { _csrf: 'bad', cert: CERT.toString('base64') });
+  assert.equal(r.status, 403);
   sg = await signFor(agent, f.csrf, { purpose: 'issue', formId: '1', certPurpose: ' 회사 제출 ' });
   assert.match(sg.message, /^HJN-NPKI\|issue\|1\|1\|회사 제출\|/);
   r = await agent('POST', '/my/certs', { _csrf: f.csrf, formId: '1', purpose: '회사 제출', cert: sg.cert, signature: sg.signature });
