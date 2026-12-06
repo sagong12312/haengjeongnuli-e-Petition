@@ -222,3 +222,34 @@ test('PC → 휴대폰 인증서 옮기기: 같은 회원만, 한 번만, 중계
   r = await phone('GET', `/my/npki/transfer/${id}`);
   assert.equal(r.status, 404);
 });
+
+test('PC 인증서 도우미: 파일 고르기 없음, 도우미 주소만 허용, 내려받는 도우미에 이 사이트 주소가 들어감', async (t) => {
+  const s = await startStack({ limits: { signup: { limit: 100, windowMs: 60000 }, login: { limit: 100, windowMs: 60000 } } });
+  t.after(() => s.close());
+  const agent = makeAgent(s.url);
+  let f = await open(s, agent, '/signup');
+  let r = await agent('POST', '/signup', { ...member, _csrf: f.csrf, captchaId: f.captchaId, captcha: f.captcha });
+  assert.equal(r.status, 303, r.text);
+  for (const p of ['/my/npki', '/my/npki/transfer']) {
+    r = await agent('GET', p);
+    assert.equal(r.status, 200, p);
+    assert.ok(!/type="file"/.test(r.text), `${p}: 파일 고르기 없음`);
+    assert.match(r.text, /data-npki-load/);
+    assert.match(r.text, /data-npki-helper="http:\/\/127\.0\.0\.1:47321"/);
+    assert.match(r.headers.get('content-security-policy'), /connect-src 'self' http:\/\/127\.0\.0\.1:47321/);
+  }
+  // 다른 화면은 도우미 주소를 열어 주지 않음
+  r = await agent('GET', '/lookup');
+  assert.ok(!/127\.0\.0\.1:47321/.test(r.headers.get('content-security-policy') || ''));
+
+  r = await fetch(s.url + '/npki-helper/download');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-type'), 'application/zip');
+  const zip = Buffer.from(await r.arrayBuffer());
+  assert.equal(zip.readUInt32LE(0), 0x04034b50);
+  const text = zip.toString('utf8');
+  assert.ok(text.includes('hjn-npki-helper.bat') && text.includes('hjn-npki-helper.ps1'));
+  const origin = new URL(s.url).origin;
+  assert.ok(text.includes(`$AllowedOrigins = @('${origin}')`), '도우미는 이 사이트에만 답함');
+  assert.ok(!text.includes('__ALLOWED_ORIGIN__'));
+});

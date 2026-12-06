@@ -6,6 +6,10 @@
  * 행정누리로 넘기고, 서명할 문장은 행정누리가 준 1회용 값으로 여기서 만들어 브라우저에 줍니다.
  */
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const { CSP, isSecure } = require('./security');
 const cv = require('./certViews');
 const views = require('./views');
 const { NuriApiError } = require('./nuriClient');
@@ -13,6 +17,49 @@ const { NuriApiError } = require('./nuriClient');
 const ISSUE_NO_RE = /^\d{4}-\d{6}$/;
 const REG_NO_RE = /^[0-9A-Za-z-]{6,30}$/;
 const B64_RE = /^[A-Za-z0-9+/=]{16,20000}$/;
+
+const HELPER_DIR = path.join(__dirname, '..', 'helper');
+const HOST_RE = /^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$|^\[[0-9A-Fa-f:.]{2,45}\](:\d{1,5})?$/;
+
+/** 압축하지 않은(stored) zip. 파일 몇 개짜리 도우미 묶음용 */
+function storedZip(files) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name, 'utf8');
+    const data = f.data;
+    const crc = zlib.crc32(data) >>> 0;
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6); lh.writeUInt16LE(0, 8);
+    lh.writeUInt32LE(0, 10); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22);
+    lh.writeUInt16LE(name.length, 26); lh.writeUInt16LE(0, 28);
+    locals.push(lh, name, data);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x0800, 8); ch.writeUInt16LE(0, 10);
+    ch.writeUInt32LE(0, 12); ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(data.length, 24);
+    ch.writeUInt16LE(name.length, 28); ch.writeUInt16LE(0, 30); ch.writeUInt16LE(0, 32); ch.writeUInt16LE(0, 34); ch.writeUInt16LE(0, 36);
+    ch.writeUInt32LE(0, 38); ch.writeUInt32LE(offset, 42);
+    centrals.push(ch, name);
+    offset += 30 + name.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+
+/** 이 전자민원 사이트 주소를 넣은 인증서 도우미 묶음 (ps1 은 Windows PowerShell 5.1 이 한글을 읽게 BOM 을 붙임) */
+function helperZip(origin) {
+  const crlf = (t) => t.replace(/\r?\n/g, '\r\n');
+  const ps1 = fs.readFileSync(path.join(HELPER_DIR, 'hjn-npki-helper.ps1'), 'utf8').replace('__ALLOWED_ORIGIN__', origin.replace(/'/g, ''));
+  const bat = fs.readFileSync(path.join(HELPER_DIR, 'hjn-npki-helper.bat'), 'utf8');
+  return storedZip([
+    { name: 'hjn-npki-helper.bat', data: Buffer.from(crlf(bat), 'utf8') },
+    { name: 'hjn-npki-helper.ps1', data: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(crlf(ps1), 'utf8')]) },
+  ]);
+}
 
 function createCertRoutes(h) {
   const { nuri, config, limiters, send, readForm, csrfToken, verifyCsrf, notFound, tooMany, rc, redirect, sessions } = h;
@@ -319,8 +366,28 @@ function createCertRoutes(h) {
 
   /* ------------------------------------------------------------ 길 찾기 */
 
+  /** 인증서 선택창이 있는 화면: 이 PC 의 인증서 도우미(127.0.0.1)에만 더 물어볼 수 있게 한다 */
+  function allowHelper(res) {
+    res.setHeader('Content-Security-Policy', `${CSP}; connect-src 'self' ${cv.HELPER_ORIGIN}`);
+  }
+
+  function helperDownload(req, res) {
+    const host = String(req.headers.host || '');
+    if (!HOST_RE.test(host)) return notFound(res);
+    const origin = `${isSecure(req, config.trustProxy) ? 'https' : 'http'}://${host.toLowerCase()}`;
+    const zip = helperZip(origin);
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="hjn-npki-helper.zip"');
+    res.setHeader('Content-Length', zip.length);
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(zip);
+  }
+
   async function get(req, res, ip, url) {
     const p = url.pathname;
+    if (p === '/npki-helper/download') return (helperDownload(req, res), true);
+    if (p === '/my/npki' || p === '/my/certs' || p === '/my/npki/transfer') allowHelper(res);
     if (p === '/my/npki') return (await showNpki(req, res, ip, url), true);
     if (p === '/my/certs') return (await showCerts(req, res, ip, url), true);
     let mm = /^\/my\/certs\/(\d{4}-\d{6})\/pdf$/.exec(p);
@@ -355,4 +422,4 @@ function createCertRoutes(h) {
   return { get, post };
 }
 
-module.exports = { createCertRoutes };
+module.exports = { createCertRoutes, helperZip, storedZip };

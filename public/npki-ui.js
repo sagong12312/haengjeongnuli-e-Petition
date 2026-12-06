@@ -1,7 +1,8 @@
 /*
  * 공동인증서 선택창과 서명 (공동인증서 연결·증명서 발급), PC → 휴대폰 인증서 옮기기.
  *
- * - 인증서 목록: 이 브라우저에 저장한 인증서 + 이번에 PC 폴더·파일에서 찾은 인증서. 목록에서 골라 비밀번호만 넣으면 됩니다.
+ * - 인증서 목록: 이 브라우저에 저장한 인증서 + PC 인증서 도우미(127.0.0.1)가 공동인증서 저장 위치(NPKI)에서 찾은 인증서.
+ *   파일을 직접 고르지 않습니다. 목록에서 골라 비밀번호만 넣으면 됩니다.
  * - 저장: 인증서(공개)와 개인키 파일(인증서 비밀번호로 잠긴 그대로)을 이 브라우저(localStorage)에만 둡니다.
  * - 서명: 서버에서 서명할 문장(1회용 값 포함)을 받아, 비밀번호로 개인키를 풀어 서명합니다.
  *   서버로는 인증서와 서명 값만 갑니다. 비밀번호·개인키는 보내지 않습니다.
@@ -25,14 +26,6 @@
   }
   function b64url(u8) { return b64(u8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function unb64url(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return unb64(s); }
-  function readFile(f) {
-    return new Promise(function (ok, fail) {
-      var r = new FileReader();
-      r.onload = function () { ok(new Uint8Array(r.result)); };
-      r.onerror = function () { fail(r.error); };
-      r.readAsArrayBuffer(f);
-    });
-  }
   function hex(u8) { var s = ''; for (var i = 0; i < u8.length; i++) s += (u8[i] < 16 ? '0' : '') + u8[i].toString(16); return s; }
   function sha256(u8) { return subtle.digest('SHA-256', u8).then(function (h) { return new Uint8Array(h); }); }
   function post(url, data) {
@@ -67,28 +60,6 @@
     });
   }
 
-  /** 고른 파일들(폴더째 포함)에서 signCert.der + signPri.key 짝 찾기. 폴더마다 하나 */
-  function pairs(files) {
-    var dirs = {};
-    Array.prototype.forEach.call(files, function (f) {
-      var rel = f.webkitRelativePath || f.name;
-      var dir = rel.indexOf('/') >= 0 ? rel.slice(0, rel.lastIndexOf('/')) : '';
-      var n = f.name.toLowerCase();
-      if (f.size > 20000) return;
-      var d = dirs[dir] || (dirs[dir] = {});
-      if (n === 'signcert.der') d.cert = f;
-      else if (n === 'signpri.key') d.key = f;
-    });
-    var out = Object.keys(dirs).map(function (k) { return dirs[k]; }).filter(function (d) { return d.cert && d.key; });
-    if (!out.length && files.length === 2) {
-      var c = null, k = null;
-      Array.prototype.forEach.call(files, function (f) {
-        if (/\.(der|cer|crt)$/i.test(f.name)) c = f; else if (/\.key$/i.test(f.name)) k = f;
-      });
-      if (c && k) out.push({ cert: c, key: k });
-    }
-    return out;
-  }
 
   /* ---------------------------------------------------------------- 인증서 선택창 */
 
@@ -107,18 +78,13 @@
     this.saveBox = root.querySelector('[data-npki-save]');
     this.items = [];
     this.selected = null;
-    var dir = root.querySelector('[data-npki-dir]');
-    var files = root.querySelector('[data-npki-files]');
-    root.querySelector('[data-npki-find]').addEventListener('click', function () { dir.click(); });
-    root.querySelector('[data-npki-pick-files]').addEventListener('click', function () { files.click(); });
-    [dir, files].forEach(function (inp) {
-      inp.addEventListener('change', function () { self.addFiles(inp.files || []); inp.value = ''; });
-    });
-    // 휴대폰처럼 폴더를 고를 수 없는 기기에서는 'PC에서 인증서 찾기'를 감춘다
+    this.helper = root.getAttribute('data-npki-helper');
+    this.guide = root.querySelector('[data-npki-helper-guide]');
+    var load = root.querySelector('[data-npki-load]');
+    load.addEventListener('click', function () { self.loadFromHelper(load); });
+    // 휴대폰·태블릿에는 PC 인증서 도우미가 없다: 'PC에서 가져오기'만 쓴다
     var mobile = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-    if (!('webkitdirectory' in dir) || mobile) {
-      root.querySelector('[data-npki-find]').hidden = true;
-    }
+    if (mobile) load.hidden = true;
     this.loadStored();
   }
   Picker.prototype.say = function (t) { if (this.msg) this.msg.textContent = t || ''; };
@@ -131,22 +97,47 @@
       self.render();
     });
   };
-  Picker.prototype.addFiles = function (files) {
+  /** PC 인증서 도우미에서 공동인증서 저장 위치(NPKI)의 인증서를 받아 목록에 더한다 */
+  Picker.prototype.loadFromHelper = function (btn) {
     var self = this;
-    var ps = pairs(files);
-    if (!ps.length) { this.say('고른 곳에서 공동인증서(signCert.der·signPri.key)를 찾지 못했습니다.'); return; }
-    this.say('');
-    Promise.all(ps.map(function (pr) {
-      return Promise.all([readFile(pr.cert), readFile(pr.key)]).then(function (b) { return entryOf(b[0], b[1], false); }).catch(function () { return null; });
-    })).then(function (es) {
-      es.filter(Boolean).forEach(function (e) {
+    var base = this.helper + '/hjn-npki/v1/';
+    btn.disabled = true;
+    this.say('인증서 도우미에 연결하는 중…');
+    var ctl = window.AbortController ? new AbortController() : null;
+    var t = setTimeout(function () { if (ctl) ctl.abort(); }, 3000);
+    fetch(base + 'ping', { mode: 'cors', credentials: 'omit', cache: 'no-store', signal: ctl ? ctl.signal : undefined }).then(function (r) {
+      clearTimeout(t);
+      if (!r.ok) throw new Error('helper');
+      return r.json();
+    }).then(function (j) {
+      if (!j || !j.ok) throw new Error('helper');
+      if (self.guide) self.guide.hidden = true;
+      self.say('PC에 뜬 인증서 도우미 창에서 "예"를 눌러 주세요…');
+      return fetch(base + 'certs', { mode: 'cors', credentials: 'omit', cache: 'no-store' }).then(function (r) {
+        return r.json().then(function (k) {
+          if (!r.ok || !k.ok) throw new Error('denied:' + ((k && k.message) || '인증서를 불러오지 못했습니다.'));
+          return k.items || [];
+        });
+      });
+    }).then(function (list) {
+      return Promise.all(list.map(function (x) {
+        try { return entryOf(unb64(x.cert), unb64(x.key), false).catch(function () { return null; }); } catch (e) { return Promise.resolve(null); }
+      }));
+    }).then(function (es) {
+      var found = es.filter(Boolean);
+      found.forEach(function (e) {
         if (!self.items.some(function (i) { return i.id === e.id; })) self.items.push(e);
       });
-      var found = es.filter(Boolean);
       if (found.length) self.selected = found[found.length - 1].id;
       self.render();
-      self.say(es.filter(Boolean).length + '개 인증서를 찾았습니다. 목록에서 고르세요.');
-    });
+      self.say(found.length ? found.length + '개 인증서를 불러왔습니다. 목록에서 고르세요.' : 'PC에서 공동인증서를 찾지 못했습니다. 인증서가 NPKI 폴더(또는 이동식 디스크의 NPKI)에 있는지 확인하세요.');
+    }).catch(function (err) {
+      clearTimeout(t);
+      var m = String((err && err.message) || '');
+      if (m.indexOf('denied:') === 0) { self.say(m.slice(7)); return; }
+      self.say('');
+      if (self.guide) { self.guide.hidden = false; self.guide.scrollIntoView({ block: 'nearest' }); }
+    }).then(function () { btn.disabled = false; });
   };
   Picker.prototype.render = function () {
     var self = this;
@@ -224,7 +215,7 @@
       if (busy) return;
       if (!form.reportValidity()) return;
       var it = picker.current();
-      if (!it) { picker.say('목록에서 인증서를 고르세요. 목록이 비어 있으면 "PC에서 인증서 찾기"를 누르세요.'); return; }
+      if (!it) { picker.say('목록에서 인증서를 고르세요. 목록이 비어 있으면 "인증서 불러오기 (PC)"를 누르세요.'); return; }
       if (!pw.value) { picker.say('인증서 비밀번호를 넣어 주세요.'); pw.focus(); return; }
       busy = true;
       var btn = form.querySelector('button[type="submit"]');
@@ -352,7 +343,7 @@
       e.preventDefault();
       if (busy) return;
       var it = picker.current();
-      if (!it) { picker.say('보낼 인증서를 목록에서 고르세요. 목록이 비어 있으면 "PC에서 인증서 찾기"를 누르세요.'); return; }
+      if (!it) { picker.say('보낼 인증서를 목록에서 고르세요. 목록이 비어 있으면 "인증서 불러오기 (PC)"를 누르세요.'); return; }
       var digits = codeIn.value.replace(/\D/g, '');
       if (digits.length !== 12) { picker.say('휴대폰에 나온 인증번호 12자리를 넣어 주세요.'); codeIn.focus(); return; }
       var id = digits.slice(0, 8), c4 = digits.slice(8);

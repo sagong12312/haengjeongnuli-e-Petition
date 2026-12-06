@@ -29,25 +29,34 @@ ${fieldError(errors, name)}
 </fieldset>`;
 }
 
+/** PC 인증서 도우미(hjn-npki-helper)가 듣는 주소. 이 PC 안(127.0.0.1)에서만 열린다 */
+const HELPER_PORT = 47321;
+const HELPER_ORIGIN = `http://127.0.0.1:${HELPER_PORT}`;
+
 /**
- * 인증서 선택창: 이 기기(브라우저)에 저장된 인증서 목록에서 고른다. 없으면 PC 의 NPKI 폴더에서 찾거나,
- * 휴대폰은 PC 에서 가져온다. 비밀번호·개인키·파일은 서버로 보내지 않는다 (입력칸에 name 이 없음).
+ * 인증서 선택창: 이 기기(브라우저)에 저장된 인증서 + PC 인증서 도우미가 공동인증서 저장 위치(NPKI)에서 찾은 인증서.
+ * 파일을 직접 고르지 않는다 (공동인증서 저장 위치의 인증서만). 휴대폰은 PC 에서 가져온다.
+ * 비밀번호·개인키는 서버로 보내지 않는다 (입력칸에 name 이 없음).
  */
 function certPicker() {
-  return `<fieldset class="npki" data-npki-picker>
+  return `<fieldset class="npki" data-npki-picker data-npki-helper="${HELPER_ORIGIN}">
 <legend>공동인증서 선택</legend>
 <div class="npki-list" data-npki-list role="radiogroup" aria-label="인증서 목록"></div>
-<p class="hint" data-npki-empty>이 기기에 저장된 인증서가 없습니다. 아래에서 인증서를 찾거나 가져오세요.</p>
+<p class="hint" data-npki-empty>목록에 인증서가 없습니다. PC에서는 <b>인증서 불러오기</b>, 휴대폰에서는 <b>PC에서 가져오기</b>를 누르세요.</p>
 <div class="npki-tools">
-  <button type="button" class="btn small" data-npki-find>PC에서 인증서 찾기</button>
-  <button type="button" class="btn small" data-npki-pick-files>파일로 고르기</button>
+  <button type="button" class="btn small" data-npki-load>인증서 불러오기 (PC)</button>
   <a class="btn small" href="/my/npki/transfer">휴대폰: PC에서 가져오기</a>
 </div>
-<input type="file" webkitdirectory hidden data-npki-dir>
-<input type="file" multiple accept=".der,.key" hidden data-npki-files>
-<details class="hint"><summary>인증서는 어디에 있나요?</summary>
-  <p>'PC에서 인증서 찾기'를 누르고 <code>C:\\Users\\(사용자)\\AppData\\LocalLow\\NPKI</code> 폴더를 고르면 그 안의 인증서를 모두 찾아 목록에 보여 줍니다.
-  이동식 디스크는 디스크의 <code>NPKI</code> 폴더를 고르세요. 브라우저가 '파일 올리기' 확인을 물어도 파일은 서버로 가지 않고 이 화면에서만 읽습니다.</p></details>
+<div class="alert" data-npki-helper-guide hidden>
+  <p><b>PC 인증서 도우미</b>가 켜져 있지 않습니다. 처음 한 번 설치하세요.</p>
+  <ol class="steps">
+    <li><a href="/npki-helper/download" download>인증서 도우미 내려받기</a> (zip) → 압축을 풉니다.</li>
+    <li><code>hjn-npki-helper.bat</code> 를 더블클릭해 켭니다. 검은 창이 떠 있는 동안 동작합니다 (끄려면 창을 닫기).</li>
+    <li>이 화면에서 다시 <b>인증서 불러오기</b>를 누르고, 도우미가 묻는 창에서 <b>예</b>를 누릅니다.</li>
+  </ol>
+  <p class="hint">도우미는 이 PC 안에서만 열리고 이 전자민원 사이트에만 답합니다. 공동인증서 저장 위치(<code>AppData\\LocalLow\\NPKI</code>, 이동식 디스크의 <code>NPKI</code>)의 인증서만 읽습니다.
+  크롬·엣지가 '로컬 네트워크 접근' 허용을 물으면 <b>허용</b>을 누르세요.</p>
+</div>
 <label class="check"><input type="checkbox" data-npki-save> <span>이 브라우저에 인증서 저장 (다음부터 목록에서 바로 선택, <strong>개인 기기에서만</strong>)</span></label>
 <div class="field"><label for="npki-pw">인증서 비밀번호</label>
   <input id="npki-pw" type="password" maxlength="64" autocomplete="off" data-npki-pw></div>
@@ -204,4 +213,5 @@ ${certPicker().replace('<div class="field"><label for="npki-pw">', '<div class="
 ${SCRIPTS}`, 'my');
 }
 
-module.exports = { npkiPage, certsPage, verifyPage, transferPage, consentBox };
+module.exports = {
+  HELPER_PORT, HELPER_ORIGIN, npkiPage, certsPage, verifyPage, transferPage, consentBox };
